@@ -316,7 +316,7 @@ $typeLabels = ['qcm' => 'QCM', 'vrai_faux' => 'V/F', 'texte_libre' => 'Libre', '
                         </div>
                         <div class="col-5">
                             <label class="form-label fw-semibold">N° CC</label>
-                            <input type="number" name="numero" id="fNumero" class="form-control" min="1" max="9" value="<?= (int)($f['numero'] ?? 1) ?>">
+                            <input type="number" name="numero" id="fNumero" class="form-control" min="1" max="99" value="<?= (int)($f['numero'] ?? 1) ?>">
                         </div>
                     </div>
                     <div class="mb-3">
