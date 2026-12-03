@@ -6,6 +6,10 @@ require_once __DIR__ . '/../includes/cc_pratique.php';
 $pdo = getDB();
 $msg = ''; $erreur = '';
 $groupeId = (int)($_GET['groupe_id'] ?? $_POST['groupe_id'] ?? 0);
+$ccId     = (int)($_GET['cc_id'] ?? $_POST['cc_id'] ?? 0);
+$cc       = $ccId ? simuGetCC($ccId) : null;
+if (!$cc || (int)$cc['groupe_id'] !== $groupeId) { $cc = null; $ccId = 0; }
+$editCC   = isset($_GET['edit_cc']) ? ((int)$_GET['edit_cc'] ? simuGetCC((int)$_GET['edit_cc']) : []) : null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfToken();
@@ -19,10 +23,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         simuSetActivationsGroupe($groupeId, $_POST['ex'] ?? []);
         $n = array_sum(array_map('count', simuActivationsGroupe($groupeId)));
         $msg = $n ? "$n exercice(s) activé(s) pour le groupe." : "Aucun exercice coché : tous les exercices sont ouverts au groupe (et rien n'est noté).";
+    } elseif (isset($_POST['save_cc']) && $groupeId) {
+        $titre = trim($_POST['titre'] ?? '');
+        $deb = DateTime::createFromFormat('Y-m-d\TH:i', $_POST['debut'] ?? '');
+        $fin = DateTime::createFromFormat('Y-m-d\TH:i', $_POST['fin'] ?? '');
+        $exs = $_POST['cc_ex'] ?? [];
+        if ($titre === '' || !$deb || !$fin) $erreur = 'Titre, début et fin obligatoires.';
+        elseif ($fin <= $deb) $erreur = 'La fin doit être après le début.';
+        elseif (!array_filter($exs)) $erreur = 'Cochez au moins un exercice pour le CC.';
+        else {
+            $id = simuEnregistrerCC((int)($_POST['edit_id'] ?? 0) ?: null, $groupeId, mb_substr($titre, 0, 150),
+                                    $deb->format('Y-m-d H:i:00'), $fin->format('Y-m-d H:i:00'), $exs);
+            header('Location: simulateur.php?groupe_id=' . $groupeId . '&cc_id=' . $id . '&ok=cc');
+            exit;
+        }
+    } elseif (isset($_POST['delete_cc']) && $groupeId) {
+        $pdo->prepare("UPDATE simulateur_resultats SET cc_id = NULL WHERE cc_id = ?")->execute([(int)$_POST['delete_cc']]);
+        $pdo->prepare("DELETE FROM simulateur_cc WHERE id = ? AND groupe_id = ?")->execute([(int)$_POST['delete_cc'], $groupeId]);
+        header('Location: simulateur.php?groupe_id=' . $groupeId . '&ok=del');
+        exit;
     } elseif (isset($_POST['injecter']) && $groupeId) {
         $moduleId = (int)($_POST['module_id'] ?? 0);
         $numero   = (int)($_POST['numero'] ?? 0);
-        $notes    = simuNotesGroupe($groupeId);
+        $notes    = simuNotesGroupe($groupeId, $ccId ?: null);
         if (!$moduleId || !in_array($numero, [1, 2, 3], true)) $erreur = 'Choisissez le module et le numéro de CC pratique.';
         elseif (!$notes['exos']) $erreur = "Aucun exercice activé pour ce groupe : rien à noter.";
         else {
@@ -49,7 +72,15 @@ $groupes  = getGroupes();
 $modules  = getAllModules();
 $catalogue = simuCatalogue();
 $actives  = $groupeId ? simuActivationsGroupe($groupeId) : [];
-$notes    = $groupeId ? simuNotesGroupe($groupeId) : null;
+$notes    = $groupeId ? simuNotesGroupe($groupeId, $ccId ?: null) : null;
+$listeCC  = $groupeId ? simuListeCC($groupeId) : [];
+if (isset($_GET['ok'])) $msg = $_GET['ok'] === 'cc' ? 'CC simulateur enregistré.' : 'CC simulateur supprimé (les scores restent comme entraînement).';
+$ccExos = $editCC !== null && !empty($editCC['id']) ? simuExercicesCC((int)$editCC['id']) : [];
+$nowDb = strtotime($pdo->query("SELECT NOW()")->fetchColumn()); // heure du PC (MySQL), PHP peut être en UTC
+$statut = function (array $c) use ($nowDb): array {
+    $now = $nowDb; $d = strtotime($c['debut']); $f = strtotime($c['fin']);
+    return $now < $d ? ['À venir', 'secondary'] : ($now <= $f ? ['En cours', 'success'] : ['Terminé', 'dark']);
+};
 
 $sql = "SELECT r.*, s.nom, s.prenom, g.nom AS groupe_nom FROM simulateur_resultats r
         JOIN stagiaires s ON s.id = r.stagiaire_id LEFT JOIN groupes g ON g.id = r.groupe_id";
@@ -60,6 +91,35 @@ $st->execute($params);
 $resultats = $st->fetchAll();
 
 $fmt = fn($v) => $v === null ? '' : rtrim(rtrim(number_format((float)$v, 1, ',', ''), '0'), ',');
+?>
+<?php
+function checklist(string $name, array $selected): void {
+    global $catalogue; ?>
+            <div class="row">
+            <?php foreach ($catalogue as $lab => $exos): ?>
+                <div class="col-lg-6 mb-3" data-lab="<?= sanitize($lab) ?>">
+                    <div class="d-flex justify-content-between align-items-center border-bottom pb-1">
+                        <strong><?= sanitize(SIMULATEUR_LABS[$lab]['label']) ?></strong>
+                        <span class="small">
+                            <a href="#" onclick="cocher(this,true);return false">tout cocher</a> ·
+                            <a href="#" onclick="cocher(this,false);return false">tout décocher</a>
+                        </span>
+                    </div>
+                    <?php if (!$exos): ?><div class="text-danger small">Fichier du lab introuvable : <?= sanitize(SIMULATEUR_LABS[$lab]['fichier']) ?></div><?php endif; ?>
+                    <?php $lvlPrec = 0; foreach ($exos as $id => $e): ?>
+                        <?php if ($e['lvl'] !== $lvlPrec): $lvlPrec = $e['lvl']; ?>
+                            <div class="lvl-title">Niveau <?= $e['lvl'] ?> — <?= sanitize(SIMULATEUR_NIVEAUX[$e['lvl']] ?? '') ?></div>
+                        <?php endif; ?>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="<?= $name ?>[<?= sanitize($lab) ?>][]" value="<?= sanitize($id) ?>"
+                                   id="<?= $name ?>-<?= sanitize($lab . '-' . $id) ?>" <?= in_array($id, $selected[$lab] ?? [], true) ? 'checked' : '' ?>>
+                            <label class="form-check-label small" for="<?= $name ?>-<?= sanitize($lab . '-' . $id) ?>"><?= sanitize($e['title']) ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endforeach; ?>
+            </div>
+<?php }
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -117,36 +177,69 @@ $fmt = fn($v) => $v === null ? '' : rtrim(rtrim(number_format((float)$v, 1, ',',
         </div>
         <div class="card-body">
             <p class="small text-muted mb-2">Le stagiaire ne voit dans le labo que les exercices cochés, et seuls ceux-là comptent dans la note. Rien de coché = tous les exercices ouverts, pas de note.</p>
-            <div class="row">
-            <?php foreach ($catalogue as $lab => $exos): ?>
-                <div class="col-lg-6 mb-3" data-lab="<?= sanitize($lab) ?>">
-                    <div class="d-flex justify-content-between align-items-center border-bottom pb-1">
-                        <strong><?= sanitize(SIMULATEUR_LABS[$lab]['label']) ?></strong>
-                        <span class="small">
-                            <a href="#" onclick="cocher(this,true);return false">tout cocher</a> ·
-                            <a href="#" onclick="cocher(this,false);return false">tout décocher</a>
-                        </span>
-                    </div>
-                    <?php if (!$exos): ?><div class="text-danger small">Fichier du lab introuvable : <?= sanitize(SIMULATEUR_LABS[$lab]['fichier']) ?></div><?php endif; ?>
-                    <?php $lvlPrec = 0; foreach ($exos as $id => $e): ?>
-                        <?php if ($e['lvl'] !== $lvlPrec): $lvlPrec = $e['lvl']; ?>
-                            <div class="lvl-title">Niveau <?= $e['lvl'] ?> — <?= sanitize(SIMULATEUR_NIVEAUX[$e['lvl']] ?? '') ?></div>
-                        <?php endif; ?>
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" name="ex[<?= sanitize($lab) ?>][]" value="<?= sanitize($id) ?>"
-                                   id="ex-<?= sanitize($lab . '-' . $id) ?>" <?= in_array($id, $actives[$lab] ?? [], true) ? 'checked' : '' ?>>
-                            <label class="form-check-label small" for="ex-<?= sanitize($lab . '-' . $id) ?>"><?= sanitize($e['title']) ?></label>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            <?php endforeach; ?>
-            </div>
+            <?php checklist('ex', $actives); ?>
         </div>
     </form>
 
+    <!-- CC simulateur -->
+    <div class="card mb-4 border-primary">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-alarm me-1"></i>CC simulateur (créneau daté)</strong>
+            <a href="?groupe_id=<?= $groupeId ?>&edit_cc=0#formcc" class="btn btn-sm btn-primary"><i class="bi bi-plus-lg me-1"></i>Nouveau CC</a>
+        </div>
+        <div class="card-body">
+            <p class="small text-muted mb-2">Pendant le créneau, le stagiaire qui lance le simulateur ne voit que les exercices du CC, et seuls les scores envoyés entre le début et la fin comptent pour ce CC. Hors créneau, ce sont les exercices d'entraînement ci-dessus.</p>
+            <?php if ($listeCC): ?>
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>CC</th><th>Début</th><th>Fin</th><th>Statut</th><th>Exercices</th><th>Stagiaires</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ($listeCC as $c): [$lib, $col] = $statut($c); ?>
+                    <tr class="<?= $ccId === (int)$c['id'] ? 'table-primary' : '' ?>">
+                        <td class="fw-semibold"><?= sanitize($c['titre']) ?></td>
+                        <td><?= date('d/m/Y H:i', strtotime($c['debut'])) ?></td>
+                        <td><?= date('d/m/Y H:i', strtotime($c['fin'])) ?></td>
+                        <td><span class="badge bg-<?= $col ?>"><?= $lib ?></span></td>
+                        <td><?= (int)$c['nb_exos'] ?></td>
+                        <td><?= (int)$c['nb_stag'] ?></td>
+                        <td class="text-end text-nowrap">
+                            <a href="?groupe_id=<?= $groupeId ?>&cc_id=<?= (int)$c['id'] ?>#notes" class="btn btn-sm btn-outline-primary">Notes</a>
+                            <a href="?groupe_id=<?= $groupeId ?>&edit_cc=<?= (int)$c['id'] ?>#formcc" class="btn btn-sm btn-outline-secondary"><i class="bi bi-pencil"></i></a>
+                            <form method="post" class="d-inline" onsubmit="return confirm('Supprimer ce CC ? Ses scores redeviennent de l\'entraînement.')">
+                                <?= csrfField() ?><input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
+                                <button name="delete_cc" value="<?= (int)$c['id'] ?>" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <?php else: ?><div class="text-muted small">Aucun CC programmé pour ce groupe.</div><?php endif; ?>
+
+            <?php if ($editCC !== null): ?>
+            <form method="post" id="formcc" class="border rounded p-3 mt-3 bg-light">
+                <?= csrfField() ?>
+                <input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
+                <input type="hidden" name="edit_id" value="<?= (int)($editCC['id'] ?? 0) ?>">
+                <div class="row g-2 mb-2">
+                    <div class="col-md-5"><label class="form-label small">Titre</label>
+                        <input name="titre" class="form-control" required maxlength="150" value="<?= sanitize($editCC['titre'] ?? 'CC simulateur') ?>"></div>
+                    <div class="col-md-3"><label class="form-label small">Début</label>
+                        <input type="datetime-local" name="debut" class="form-control" required value="<?= !empty($editCC['debut']) ? date('Y-m-d\TH:i', strtotime($editCC['debut'])) : date('Y-m-d\TH:00', $nowDb + 3600) ?>"></div>
+                    <div class="col-md-3"><label class="form-label small">Fin</label>
+                        <input type="datetime-local" name="fin" class="form-control" required value="<?= !empty($editCC['fin']) ? date('Y-m-d\TH:i', strtotime($editCC['fin'])) : date('Y-m-d\TH:00', $nowDb + 3 * 3600) ?>"></div>
+                </div>
+                <?php checklist('cc_ex', $ccExos); ?>
+                <button name="save_cc" value="1" class="btn btn-primary"><i class="bi bi-save me-1"></i>Enregistrer le CC</button>
+                <a href="?groupe_id=<?= $groupeId ?>" class="btn btn-link">Annuler</a>
+            </form>
+            <?php endif; ?>
+        </div>
+    </div>
+
     <!-- Notes -->
-    <div class="card mb-4">
-        <div class="card-header"><strong><i class="bi bi-calculator me-1"></i>Notes du groupe</strong>
+    <div class="card mb-4" id="notes">
+        <div class="card-header"><strong><i class="bi bi-calculator me-1"></i>Notes du groupe — <?= $cc ? 'CC : ' . sanitize($cc['titre']) : 'entraînement' ?></strong>
+            <?php if ($cc): ?><a href="?groupe_id=<?= $groupeId ?>#notes" class="small ms-2">voir l'entraînement</a><?php endif; ?>
             <span class="small text-muted ms-2">meilleur score de chaque exercice activé (non fait = 0), moyenne ramenée sur 20 au demi-point</span></div>
         <div class="card-body">
         <?php if (!$notes['exos']): ?>
@@ -178,6 +271,7 @@ $fmt = fn($v) => $v === null ? '' : rtrim(rtrim(number_format((float)$v, 1, ',',
             <form method="post" class="row g-2 align-items-end" onsubmit="return confirm('Remplacer les notes de cette grille CC pratique par les notes du simulateur ?')">
                 <?= csrfField() ?>
                 <input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
+                <input type="hidden" name="cc_id" value="<?= $ccId ?>">
                 <div class="col-md-5">
                     <label class="form-label small">Module</label>
                     <select name="module_id" class="form-select" required>

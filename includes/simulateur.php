@@ -58,9 +58,9 @@ function simuSetActivationsGroupe(int $groupeId, array $parLab): void {
  * note /20 = moyenne des scores /100 ramenée sur 20, au demi-point.
  * Retour : ['exos' => [[lab,id,title]], 'lignes' => [stagiaire + scores[lab|id] + note]]
  */
-function simuNotesGroupe(int $groupeId): array {
+function simuNotesGroupe(int $groupeId, ?int $ccId = null): array {
     $pdo = getDB();
-    $act = simuActivationsGroupe($groupeId);
+    $act = $ccId ? simuExercicesCC($ccId) : simuActivationsGroupe($groupeId);
     $cat = simuCatalogue();
     $exos = [];
     foreach ($act as $lab => $ids) foreach ($cat[$lab] ?? [] as $id => $e) {
@@ -73,6 +73,7 @@ function simuNotesGroupe(int $groupeId): array {
     $sb = $pdo->prepare("SELECT r.stagiaire_id, r.lab, r.exercice_id, MAX(r.score / r.total * 100) AS pct
                          FROM simulateur_resultats r JOIN stagiaires s ON s.id = r.stagiaire_id
                          WHERE s.groupe_id = ? AND r.lab IS NOT NULL AND r.total > 0
+                           AND " . ($ccId ? "r.cc_id = " . (int)$ccId : "1=1") . "
                          GROUP BY r.stagiaire_id, r.lab, r.exercice_id");
     $sb->execute([$groupeId]);
     foreach ($sb->fetchAll() as $b) $best[$b['stagiaire_id']][$b['lab'] . '|' . $b['exercice_id']] = (float)$b['pct'];
@@ -92,6 +93,58 @@ function simuNotesGroupe(int $groupeId): array {
     return ['exos' => $exos, 'lignes' => $lignes];
 }
 
+// ── CC simulateur : créneau daté + exercices propres ──────────
+function simuExercicesCC(int $ccId): array {
+    $st = getDB()->prepare("SELECT lab, exercice_id FROM simulateur_cc_exercices WHERE cc_id = ?");
+    $st->execute([$ccId]);
+    $r = [];
+    foreach ($st->fetchAll() as $a) $r[$a['lab']][] = $a['exercice_id'];
+    return $r;
+}
+
+function simuGetCC(int $ccId): ?array {
+    $st = getDB()->prepare("SELECT * FROM simulateur_cc WHERE id = ?");
+    $st->execute([$ccId]);
+    return $st->fetch() ?: null;
+}
+
+function simuListeCC(int $groupeId): array {
+    $st = getDB()->prepare("SELECT c.*, (SELECT COUNT(*) FROM simulateur_cc_exercices x WHERE x.cc_id = c.id) AS nb_exos,
+                                   (SELECT COUNT(DISTINCT r.stagiaire_id) FROM simulateur_resultats r WHERE r.cc_id = c.id) AS nb_stag
+                            FROM simulateur_cc c WHERE c.groupe_id = ? ORDER BY c.debut DESC");
+    $st->execute([$groupeId]);
+    return $st->fetchAll();
+}
+
+/** CC en cours pour le groupe (début ≤ maintenant ≤ fin), sinon null. */
+function simuCCEnCours(int $groupeId): ?array {
+    $st = getDB()->prepare("SELECT * FROM simulateur_cc WHERE groupe_id = ? AND debut <= NOW() AND fin >= NOW() ORDER BY debut DESC LIMIT 1");
+    $st->execute([$groupeId]);
+    return $st->fetch() ?: null;
+}
+
+/** Crée ou modifie un CC ; renvoie son id. $parLab = [lab => [ids]]. */
+function simuEnregistrerCC(?int $ccId, int $groupeId, string $titre, string $debut, string $fin, array $parLab): int {
+    $pdo = getDB();
+    $pdo->beginTransaction();
+    if ($ccId) {
+        $pdo->prepare("UPDATE simulateur_cc SET titre = ?, debut = ?, fin = ? WHERE id = ? AND groupe_id = ?")
+            ->execute([$titre, $debut, $fin, $ccId, $groupeId]);
+        $pdo->prepare("DELETE FROM simulateur_cc_exercices WHERE cc_id = ?")->execute([$ccId]);
+    } else {
+        $pdo->prepare("INSERT INTO simulateur_cc (groupe_id, titre, debut, fin) VALUES (?, ?, ?, ?)")
+            ->execute([$groupeId, $titre, $debut, $fin]);
+        $ccId = (int)$pdo->lastInsertId();
+    }
+    $ins = $pdo->prepare("INSERT IGNORE INTO simulateur_cc_exercices (cc_id, lab, exercice_id) VALUES (?, ?, ?)");
+    $cat = simuCatalogue();
+    foreach ($parLab as $lab => $ids) foreach ((array)$ids as $id) {
+        if (isset($cat[$lab][$id])) $ins->execute([$ccId, $lab, $id]);
+    }
+    $pdo->commit();
+    return $ccId;
+}
+
 function simuConfig(string $cle, string $defaut = ''): string {
     $st = getDB()->prepare("SELECT valeur FROM config WHERE cle = ? LIMIT 1");
     $st->execute([$cle]);
@@ -105,12 +158,14 @@ function _b64uDecode(string $s): string|false { return base64_decode(strtr($s, '
 function simuCreerToken(array $stagiaire): string {
     $secret = simuConfig('simulateur_secret');
     if ($secret === '') throw new RuntimeException('simulateur_secret absent : lancer db/migrations/simulateur.php');
+    $cc = simuCCEnCours((int)$stagiaire['groupe_id']);
     $payload = _b64u(json_encode([
         'sid' => (int)$stagiaire['id'],
         'gid' => (int)$stagiaire['groupe_id'],
         'nom' => trim($stagiaire['prenom'] . ' ' . $stagiaire['nom']),
         'exp' => time() + SIMULATEUR_TOKEN_DUREE,
-        'ex'  => (object)simuActivationsGroupe((int)$stagiaire['groupe_id']),
+        'ex'  => (object)($cc ? simuExercicesCC((int)$cc['id']) : simuActivationsGroupe((int)$stagiaire['groupe_id'])),
+        'cc'  => $cc ? (int)$cc['id'] : null,
     ], JSON_UNESCAPED_UNICODE));
     return $payload . '.' . _b64u(hash_hmac('sha256', $payload, $secret, true));
 }
@@ -130,12 +185,20 @@ function simuVerifierToken(string $token): ?array {
 
 function simuEnregistrerResultat(array $payload, array $d): int {
     $pdo = getDB();
+    $ccId = null;
+    if (!empty($payload['cc'])) {
+        $st = $pdo->prepare("SELECT c.id FROM simulateur_cc c JOIN simulateur_cc_exercices x ON x.cc_id = c.id
+                               WHERE c.id = ? AND NOW() BETWEEN c.debut AND c.fin + INTERVAL 2 MINUTE AND x.lab = ? AND x.exercice_id = ?");
+        $st->execute([(int)$payload['cc'], (string)($d['lab'] ?? ''), (string)($d['exercice_id'] ?? '')]);
+        $ccId = $st->fetchColumn() ?: null;
+    }
     $st = $pdo->prepare("INSERT INTO simulateur_resultats
-        (stagiaire_id, groupe_id, lab, exercice_id, exercice, score, total, duree_sec, details_json, ip)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        (stagiaire_id, groupe_id, cc_id, lab, exercice_id, exercice, score, total, duree_sec, details_json, ip)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     $st->execute([
         (int)$payload['sid'],
         !empty($payload['gid']) ? (int)$payload['gid'] : null,
+        $ccId,
         isset(SIMULATEUR_LABS[$d['lab'] ?? '']) ? $d['lab'] : null,
         preg_match('/^[\w-]{1,60}$/', (string)($d['exercice_id'] ?? '')) ? $d['exercice_id'] : null,
         mb_substr(trim((string)($d['exercice'] ?? '')), 0, 150),

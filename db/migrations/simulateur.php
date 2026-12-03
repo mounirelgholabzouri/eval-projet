@@ -53,3 +53,30 @@ if (!in_array('lab', $cols, true)) {
         ADD KEY idx_sr_exo (lab, exercice_id)");
     echo "Colonnes lab / exercice_id ajoutées.\n";
 }
+
+// ── v3 : CC simulateur (créneau daté, exercices propres) ──
+if (!$pdo->query("SHOW TABLES LIKE 'simulateur_cc'")->fetchColumn()) {
+    $pdo->exec("CREATE TABLE simulateur_cc (
+        id          INT AUTO_INCREMENT PRIMARY KEY,
+        groupe_id   INT NOT NULL,
+        titre       VARCHAR(150) NOT NULL,
+        debut       DATETIME NOT NULL,
+        fin         DATETIME NOT NULL,
+        created_at  TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_scc_groupe (groupe_id, debut),
+        CONSTRAINT fk_scc_groupe FOREIGN KEY (groupe_id) REFERENCES groupes (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $pdo->exec("CREATE TABLE simulateur_cc_exercices (
+        cc_id        INT NOT NULL,
+        lab          VARCHAR(40) NOT NULL,
+        exercice_id  VARCHAR(60) NOT NULL,
+        PRIMARY KEY (cc_id, lab, exercice_id),
+        CONSTRAINT fk_scce_cc FOREIGN KEY (cc_id) REFERENCES simulateur_cc (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    echo "Tables simulateur_cc / simulateur_cc_exercices créées.\n";
+}
+$cols = $pdo->query("SHOW COLUMNS FROM simulateur_resultats")->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('cc_id', $cols, true)) {
+    $pdo->exec("ALTER TABLE simulateur_resultats ADD COLUMN cc_id INT NULL AFTER groupe_id, ADD KEY idx_sr_cc (cc_id)");
+    echo "Colonne cc_id ajoutée.\n";
+}
