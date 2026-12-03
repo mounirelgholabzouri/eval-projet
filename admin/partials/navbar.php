@@ -24,11 +24,12 @@ $navItems = [
 $dropdowns = [
     'resultats' => [
         'icon' => 'bi-bar-chart', 'label' => 'Résultats',
-        'files' => ['results.php', 'sessions_view.php', 'gestion_impression.php', 'detail.php'],
+        'files' => ['results.php', 'sessions_view.php', 'gestion_impression.php', 'detail.php', 'simulateur.php'],
         'items' => [
             ['file' => 'results.php',            'icon' => 'bi-list-ul',        'label' => 'Sessions'],
             ['file' => 'sessions_view.php',      'icon' => 'bi-calendar-check', 'label' => 'Sessions par jour'],
             ['file' => 'gestion_impression.php', 'icon' => 'bi-table',          'label' => 'Notes par groupe'],
+            ['file' => 'simulateur.php',         'icon' => 'bi-controller',     'label' => 'Simulateur'],
         ],
     ],
     'ia' => [

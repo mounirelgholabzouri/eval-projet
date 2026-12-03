@@ -117,7 +117,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <strong><?= sanitize($stagPrenom) ?> <?= sanitize(strtoupper($stagNom)) ?></strong>
                             <span class="text-muted ms-2 small">— <?= sanitize($stagGroupe) ?> · <?= sanitize($stagAnnee) ?></span>
                         </div>
-                        <a href="logout_stagiaire.php" class="btn btn-sm btn-outline-secondary ms-3" title="Se déconnecter">
+                        <a href="simulateur.php" target="_blank" class="btn btn-sm btn-primary ms-auto" title="Ouvrir le simulateur">
+                            <i class="bi bi-controller me-1"></i>Simulateur
+                        </a>
+                        <a href="logout_stagiaire.php" class="btn btn-sm btn-outline-secondary ms-2" title="Se déconnecter">
                             <i class="bi bi-box-arrow-right"></i>
                         </a>
                     </div>
