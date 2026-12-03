@@ -33,3 +33,23 @@ $ins = $pdo->prepare("INSERT IGNORE INTO config (cle, valeur) VALUES (?, ?)");
 $ins->execute(['simulateur_secret', bin2hex(random_bytes(32))]);
 $ins->execute(['simulateur_url', 'http://simulateur.test/']);
 echo "Config simulateur_secret / simulateur_url : OK.\n";
+
+// ── v2 : activation des exercices par groupe + identifiant d'exercice dans les résultats ──
+if (!$pdo->query("SHOW TABLES LIKE 'simulateur_activations'")->fetchColumn()) {
+    $pdo->exec("CREATE TABLE simulateur_activations (
+        groupe_id    INT NOT NULL,
+        lab          VARCHAR(40) NOT NULL,
+        exercice_id  VARCHAR(60) NOT NULL,
+        PRIMARY KEY (groupe_id, lab, exercice_id),
+        CONSTRAINT fk_sa_groupe FOREIGN KEY (groupe_id) REFERENCES groupes (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    echo "Table simulateur_activations créée.\n";
+}
+$cols = $pdo->query("SHOW COLUMNS FROM simulateur_resultats")->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('lab', $cols, true)) {
+    $pdo->exec("ALTER TABLE simulateur_resultats
+        ADD COLUMN lab VARCHAR(40) NULL AFTER groupe_id,
+        ADD COLUMN exercice_id VARCHAR(60) NULL AFTER lab,
+        ADD KEY idx_sr_exo (lab, exercice_id)");
+    echo "Colonnes lab / exercice_id ajoutées.\n";
+}

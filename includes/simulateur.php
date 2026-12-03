@@ -8,6 +8,90 @@ require_once __DIR__ . '/functions.php';
 
 const SIMULATEUR_TOKEN_DUREE = 4 * 3600;
 
+/** Labs connus : clé envoyée par le simulateur => libellé + fichier où lire la liste des exercices. */
+const SIMULATEUR_LABS = [
+    'openstack-lab' => ['label' => 'OpenStack (M203)', 'fichier' => 'C:/laragon/www/openstack-lab/index.html'],
+    'azure-lab'     => ['label' => 'Azure (M204)',     'fichier' => 'C:/laragon/www/azure-lab/index.html'],
+];
+const SIMULATEUR_NIVEAUX = [1 => 'Fondamentaux', 2 => 'Intermédiaire', 3 => 'Avancé', 4 => 'Diagnostic'];
+
+/** Catalogue lu dans les pages des labs : [lab => [id => ['lvl'=>n, 'title'=>...]]] (ordre du lab). */
+function simuCatalogue(): array {
+    static $cat = null;
+    if ($cat !== null) return $cat;
+    $cat = [];
+    foreach (SIMULATEUR_LABS as $lab => $l) {
+        $cat[$lab] = [];
+        $html = is_file($l['fichier']) ? file_get_contents($l['fichier']) : '';
+        if (preg_match_all('/\{id:"([\w-]+)",lvl:(\d+),title:"((?:[^"\\\\]|\\\\.)*)"/u', $html, $m, PREG_SET_ORDER)) {
+            foreach ($m as $x) $cat[$lab][$x[1]] = ['lvl' => (int)$x[2], 'title' => stripcslashes($x[3])];
+        }
+    }
+    return $cat;
+}
+
+/** Exercices activés pour un groupe : [lab => [ids]] (vide = aucun réglage → tout est ouvert). */
+function simuActivationsGroupe(int $groupeId): array {
+    $st = getDB()->prepare("SELECT lab, exercice_id FROM simulateur_activations WHERE groupe_id = ?");
+    $st->execute([$groupeId]);
+    $r = [];
+    foreach ($st->fetchAll() as $a) $r[$a['lab']][] = $a['exercice_id'];
+    return $r;
+}
+
+function simuSetActivationsGroupe(int $groupeId, array $parLab): void {
+    $pdo = getDB();
+    $pdo->beginTransaction();
+    $pdo->prepare("DELETE FROM simulateur_activations WHERE groupe_id = ?")->execute([$groupeId]);
+    $ins = $pdo->prepare("INSERT IGNORE INTO simulateur_activations (groupe_id, lab, exercice_id) VALUES (?, ?, ?)");
+    $cat = simuCatalogue();
+    foreach ($parLab as $lab => $ids) {
+        foreach ((array)$ids as $id) {
+            if (isset($cat[$lab][$id])) $ins->execute([$groupeId, $lab, $id]);
+        }
+    }
+    $pdo->commit();
+}
+
+/**
+ * Notes d'un groupe : meilleur score de chaque stagiaire sur chaque exercice activé (non fait = 0),
+ * note /20 = moyenne des scores /100 ramenée sur 20, au demi-point.
+ * Retour : ['exos' => [[lab,id,title]], 'lignes' => [stagiaire + scores[lab|id] + note]]
+ */
+function simuNotesGroupe(int $groupeId): array {
+    $pdo = getDB();
+    $act = simuActivationsGroupe($groupeId);
+    $cat = simuCatalogue();
+    $exos = [];
+    foreach ($act as $lab => $ids) foreach ($cat[$lab] ?? [] as $id => $e) {
+        if (in_array($id, $ids, true)) $exos[] = ['lab' => $lab, 'id' => $id, 'title' => $e['title']];
+    }
+    $st = $pdo->prepare("SELECT id, nom, prenom FROM stagiaires WHERE groupe_id = ? ORDER BY numero_classe IS NULL, numero_classe, nom, prenom");
+    $st->execute([$groupeId]);
+    $stag = $st->fetchAll();
+    $best = [];
+    $sb = $pdo->prepare("SELECT r.stagiaire_id, r.lab, r.exercice_id, MAX(r.score / r.total * 100) AS pct
+                         FROM simulateur_resultats r JOIN stagiaires s ON s.id = r.stagiaire_id
+                         WHERE s.groupe_id = ? AND r.lab IS NOT NULL AND r.total > 0
+                         GROUP BY r.stagiaire_id, r.lab, r.exercice_id");
+    $sb->execute([$groupeId]);
+    foreach ($sb->fetchAll() as $b) $best[$b['stagiaire_id']][$b['lab'] . '|' . $b['exercice_id']] = (float)$b['pct'];
+    $lignes = [];
+    foreach ($stag as $s) {
+        $scores = []; $somme = 0; $nbFaits = 0;
+        foreach ($exos as $e) {
+            $k = $e['lab'] . '|' . $e['id'];
+            $v = $best[$s['id']][$k] ?? null;
+            $scores[$k] = $v;
+            $somme += $v ?? 0;
+            if ($v !== null) $nbFaits++;
+        }
+        $note = $exos ? round($somme / count($exos) / 100 * 20 * 2) / 2 : null;
+        $lignes[] = $s + ['scores' => $scores, 'nb_faits' => $nbFaits, 'note' => $note];
+    }
+    return ['exos' => $exos, 'lignes' => $lignes];
+}
+
 function simuConfig(string $cle, string $defaut = ''): string {
     $st = getDB()->prepare("SELECT valeur FROM config WHERE cle = ? LIMIT 1");
     $st->execute([$cle]);
@@ -26,6 +110,7 @@ function simuCreerToken(array $stagiaire): string {
         'gid' => (int)$stagiaire['groupe_id'],
         'nom' => trim($stagiaire['prenom'] . ' ' . $stagiaire['nom']),
         'exp' => time() + SIMULATEUR_TOKEN_DUREE,
+        'ex'  => (object)simuActivationsGroupe((int)$stagiaire['groupe_id']),
     ], JSON_UNESCAPED_UNICODE));
     return $payload . '.' . _b64u(hash_hmac('sha256', $payload, $secret, true));
 }
@@ -46,11 +131,13 @@ function simuVerifierToken(string $token): ?array {
 function simuEnregistrerResultat(array $payload, array $d): int {
     $pdo = getDB();
     $st = $pdo->prepare("INSERT INTO simulateur_resultats
-        (stagiaire_id, groupe_id, exercice, score, total, duree_sec, details_json, ip)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        (stagiaire_id, groupe_id, lab, exercice_id, exercice, score, total, duree_sec, details_json, ip)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     $st->execute([
         (int)$payload['sid'],
         !empty($payload['gid']) ? (int)$payload['gid'] : null,
+        isset(SIMULATEUR_LABS[$d['lab'] ?? '']) ? $d['lab'] : null,
+        preg_match('/^[\w-]{1,60}$/', (string)($d['exercice_id'] ?? '')) ? $d['exercice_id'] : null,
         mb_substr(trim((string)($d['exercice'] ?? '')), 0, 150),
         (float)($d['score'] ?? 0),
         (float)($d['total'] ?? 0),
