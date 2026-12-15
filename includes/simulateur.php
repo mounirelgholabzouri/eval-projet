@@ -10,8 +10,8 @@ const SIMULATEUR_TOKEN_DUREE = 4 * 3600;
 
 /** Labs connus : clé envoyée par le simulateur => libellé + fichier où lire la liste des exercices. */
 const SIMULATEUR_LABS = [
-    'openstack-lab' => ['label' => 'OpenStack (M203)', 'fichier' => 'C:/laragon/www/openstack-lab/index.html'],
-    'azure-lab'     => ['label' => 'Azure (M204)',     'fichier' => 'C:/laragon/www/azure-lab/index.html'],
+    'openstack-lab' => ['label' => 'OpenStack (M203)', 'chemin' => 'openstack/', 'fichier' => 'C:/laragon/www/openstack-lab/index.html'],
+    'azure-lab'     => ['label' => 'Azure (M204)',     'chemin' => 'azure/',     'fichier' => 'C:/laragon/www/azure-lab/index.html'],
 ];
 const SIMULATEUR_NIVEAUX = [1 => 'Fondamentaux', 2 => 'Intermédiaire', 3 => 'Avancé', 4 => 'Diagnostic'];
 
@@ -108,32 +108,45 @@ function simuGetCC(int $ccId): ?array {
     return $st->fetch() ?: null;
 }
 
-function simuListeCC(int $groupeId): array {
-    $st = getDB()->prepare("SELECT c.*, (SELECT COUNT(*) FROM simulateur_cc_exercices x WHERE x.cc_id = c.id) AS nb_exos,
-                                   (SELECT COUNT(DISTINCT r.stagiaire_id) FROM simulateur_resultats r WHERE r.cc_id = c.id) AS nb_stag
-                            FROM simulateur_cc c WHERE c.groupe_id = ? ORDER BY c.debut DESC");
-    $st->execute([$groupeId]);
+/** Condition SQL « CC ouvert maintenant » (alias c), marge en minutes après la fin. */
+function _simuSqlCCOuvert(int $margeMin = 0): string {
+    return "c.actif = 1 AND (c.debut IS NULL OR c.debut <= NOW())
+            AND (c.fin IS NULL OR c.fin + INTERVAL $margeMin MINUTE >= NOW())";
+}
+
+/** Tous les CC (groupe = 0) ou ceux visibles par un groupe (les siens + « tous les groupes »). */
+function simuListeCC(int $groupeId = 0): array {
+    $sql = "SELECT c.*, g.nom AS groupe_nom,
+                   (SELECT COUNT(*) FROM simulateur_cc_exercices x WHERE x.cc_id = c.id) AS nb_exos,
+                   (SELECT COUNT(DISTINCT r.stagiaire_id) FROM simulateur_resultats r WHERE r.cc_id = c.id) AS nb_stag
+            FROM simulateur_cc c LEFT JOIN groupes g ON g.id = c.groupe_id";
+    $params = [];
+    if ($groupeId) { $sql .= " WHERE c.groupe_id IS NULL OR c.groupe_id = ?"; $params[] = $groupeId; }
+    $st = getDB()->prepare($sql . " ORDER BY c.actif DESC, COALESCE(c.debut, c.created_at) DESC");
+    $st->execute($params);
     return $st->fetchAll();
 }
 
-/** CC en cours pour le groupe (début ≤ maintenant ≤ fin), sinon null. */
+/** CC ouvert pour le groupe (actif, dans ses dates, pour ce groupe ou tous), sinon null. */
 function simuCCEnCours(int $groupeId): ?array {
-    $st = getDB()->prepare("SELECT * FROM simulateur_cc WHERE groupe_id = ? AND debut <= NOW() AND fin >= NOW() ORDER BY debut DESC LIMIT 1");
+    $st = getDB()->prepare("SELECT c.* FROM simulateur_cc c
+        WHERE (c.groupe_id IS NULL OR c.groupe_id = ?) AND " . _simuSqlCCOuvert() . "
+        ORDER BY c.groupe_id IS NULL, COALESCE(c.debut, c.created_at) DESC LIMIT 1");
     $st->execute([$groupeId]);
     return $st->fetch() ?: null;
 }
 
-/** Crée ou modifie un CC ; renvoie son id. $parLab = [lab => [ids]]. */
-function simuEnregistrerCC(?int $ccId, int $groupeId, string $titre, string $debut, string $fin, array $parLab): int {
+/** Crée ou modifie un CC ; renvoie son id. $groupeId null = tous les groupes, dates null = sans limite. */
+function simuEnregistrerCC(?int $ccId, ?int $groupeId, string $titre, ?string $debut, ?string $fin, array $parLab, bool $actif = true): int {
     $pdo = getDB();
     $pdo->beginTransaction();
     if ($ccId) {
-        $pdo->prepare("UPDATE simulateur_cc SET titre = ?, debut = ?, fin = ? WHERE id = ? AND groupe_id = ?")
-            ->execute([$titre, $debut, $fin, $ccId, $groupeId]);
+        $pdo->prepare("UPDATE simulateur_cc SET groupe_id = ?, titre = ?, actif = ?, debut = ?, fin = ? WHERE id = ?")
+            ->execute([$groupeId, $titre, (int)$actif, $debut, $fin, $ccId]);
         $pdo->prepare("DELETE FROM simulateur_cc_exercices WHERE cc_id = ?")->execute([$ccId]);
     } else {
-        $pdo->prepare("INSERT INTO simulateur_cc (groupe_id, titre, debut, fin) VALUES (?, ?, ?, ?)")
-            ->execute([$groupeId, $titre, $debut, $fin]);
+        $pdo->prepare("INSERT INTO simulateur_cc (groupe_id, titre, actif, debut, fin) VALUES (?, ?, ?, ?, ?)")
+            ->execute([$groupeId, $titre, (int)$actif, $debut, $fin]);
         $ccId = (int)$pdo->lastInsertId();
     }
     $ins = $pdo->prepare("INSERT IGNORE INTO simulateur_cc_exercices (cc_id, lab, exercice_id) VALUES (?, ?, ?)");
@@ -143,6 +156,11 @@ function simuEnregistrerCC(?int $ccId, int $groupeId, string $titre, string $deb
     }
     $pdo->commit();
     return $ccId;
+}
+/** Lien direct vers un exercice du lab (aperçu formateur, sans jeton : rien n'est noté). */
+function simuLienExercice(string $lab, string $exerciceId): string {
+    $base = preg_replace('#^(https?://[^/]+).*#', '$1/', simuConfig('simulateur_url', 'http://simulateur.test/'));
+    return $base . (SIMULATEUR_LABS[$lab]['chemin'] ?? '') . '#ex=' . rawurlencode($exerciceId);
 }
 
 function simuConfig(string $cle, string $defaut = ''): string {
@@ -188,7 +206,7 @@ function simuEnregistrerResultat(array $payload, array $d): int {
     $ccId = null;
     if (!empty($payload['cc'])) {
         $st = $pdo->prepare("SELECT c.id FROM simulateur_cc c JOIN simulateur_cc_exercices x ON x.cc_id = c.id
-                               WHERE c.id = ? AND NOW() BETWEEN c.debut AND c.fin + INTERVAL 2 MINUTE AND x.lab = ? AND x.exercice_id = ?");
+                               WHERE c.id = ? AND " . _simuSqlCCOuvert(2) . " AND x.lab = ? AND x.exercice_id = ?");
         $st->execute([(int)$payload['cc'], (string)($d['lab'] ?? ''), (string)($d['exercice_id'] ?? '')]);
         $ccId = $st->fetchColumn() ?: null;
     }

@@ -26,6 +26,8 @@ if ($stagFrais = getStagiaire($stagiaireId)) {
 
 $erreurs = [];
 $evaluations = getEvaluationsActives($stagiaireId);
+require_once __DIR__ . '/includes/simulateur.php';
+$simuCC = simuCCEnCours($stagGroupeId); // CC simulateur ouvert pour le groupe
 
 // Types de questions par évaluation (pour info stagiaire)
 $pdo = getDB();
@@ -39,6 +41,7 @@ foreach ($stmt->fetchAll() as $row) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfToken();
+    if (($_POST['evaluation_id'] ?? '') === 'simulateur') redirect('simulateur.php');
     $evaluationId = (int)($_POST['evaluation_id'] ?? 0);
     if ($evaluationId <= 0) $erreurs[] = "Veuillez sélectionner une évaluation.";
 
@@ -136,7 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </div>
                     <?php endif; ?>
 
-                    <?php if (empty($evaluations)): ?>
+                    <?php if (empty($evaluations) && !$simuCC): ?>
                         <div class="alert alert-warning">
                             <i class="bi bi-info-circle me-2"></i>
                             Aucune évaluation disponible pour le moment. Contactez votre formateur.
@@ -172,6 +175,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             <?= sanitize($ev['nom']) ?> (<?= $ev['duree_minutes'] ?> min)
                                         </option>
                                     <?php endforeach; ?>
+                                    <?php if ($simuCC): ?>
+                                        <option value="simulateur" data-types="Exercices pratiques dans le simulateur (labs)<?= $simuCC['fin'] ? ', jusqu\'à ' . date('H:i', strtotime($simuCC['fin'])) : '' ?>">
+                                            <?= sanitize($simuCC['titre']) ?> — Simulateur (labs)
+                                        </option>
+                                    <?php endif; ?>
                                 </select>
                                 <div id="module-info" class="mt-2" style="display:none">
                                     <div class="alert alert-info rounded-3 py-2 small mb-0">

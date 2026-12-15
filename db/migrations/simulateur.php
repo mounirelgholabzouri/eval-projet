@@ -80,3 +80,14 @@ if (!in_array('cc_id', $cols, true)) {
     $pdo->exec("ALTER TABLE simulateur_resultats ADD COLUMN cc_id INT NULL AFTER groupe_id, ADD KEY idx_sr_cc (cc_id)");
     echo "Colonne cc_id ajoutée.\n";
 }
+
+// ── v4 : CC simulateur comme un CC ordinaire (tous groupes possibles, case « actif », dates facultatives) ──
+$cols = $pdo->query("SHOW COLUMNS FROM simulateur_cc")->fetchAll(PDO::FETCH_ASSOC);
+$byName = array_column($cols, null, 'Field');
+if (!isset($byName['actif'])) {
+    $pdo->exec("ALTER TABLE simulateur_cc
+        MODIFY groupe_id INT NULL COMMENT 'NULL = tous les groupes',
+        MODIFY debut DATETIME NULL, MODIFY fin DATETIME NULL,
+        ADD COLUMN actif TINYINT(1) NOT NULL DEFAULT 1 AFTER titre");
+    echo "simulateur_cc : groupe/dates facultatifs, colonne actif ajoutée.\n";
+}
