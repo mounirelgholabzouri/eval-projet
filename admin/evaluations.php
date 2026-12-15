@@ -416,6 +416,10 @@ $typeLabels = ['qcm' => 'QCM', 'vrai_faux' => 'V/F', 'texte_libre' => 'Libre', '
                             <option value="sel">Sélection actuelle</option>
                         </select>
                         <input type="search" id="qFiltre" class="form-control form-control-sm" placeholder="Filtrer…" style="max-width:180px">
+                        <button type="button" class="btn btn-sm btn-success" onclick="tirageBanque(20)"
+                                title="Coche toutes les questions du module : chaque stagiaire en reçoit 20 tirées au hasard">
+                            <i class="bi bi-shuffle me-1"></i>Toute la banque + tirage 20
+                        </button>
                         <button type="button" class="btn btn-sm btn-outline-primary" onclick="cocher(true)">Tout</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="cocher(false)">Aucune</button>
                     </div>
@@ -510,6 +514,20 @@ if (form) {
         });
     }
     window.cocher = v => form.querySelectorAll('.q-row:not(.d-none-filter) .q-check').forEach(c => c.checked = v) || majCompteur();
+    // Coche toute la banque du module choisi et règle le tirage aléatoire par stagiaire
+    window.tirageBanque = n => {
+        const mod = $('#fModule').value;
+        const banque = [...form.querySelectorAll('.q-row[data-module="' + mod + '"] .q-check')];
+        if (!banque.length) return _toast('La banque de ce module est vide.', 'danger');
+        banque.forEach(c => c.checked = true);
+        $('[name=nb_questions]').value = n;
+        $('#qSource').value = mod;
+        $('#qFiltre').value = '';
+        filtrer(); majCompteur();
+        const total = form.querySelectorAll('.q-check:checked').length;
+        if (total > n) _toast(total + ' questions cochées, ' + n + ' tirées au hasard par stagiaire. Pensez à enregistrer.', 'success');
+        else _toast('Seulement ' + total + ' question(s) cochée(s) : tous les stagiaires auront les mêmes.', 'danger');
+    };
 
     form.addEventListener('input', majForm);
     form.addEventListener('change', e => { majForm(); if (e.target.classList.contains('q-check')) majCompteur(); });
