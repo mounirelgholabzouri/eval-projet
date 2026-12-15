@@ -1,0 +1,276 @@
+{
+  "evaluation": {
+    "module": "M103 Concevoir un réseau informatique",
+    "titre": "VLAN sur switch Cisco (sans routage inter-VLAN)",
+    "sujet": "VLAN sur switch Cisco (sans routage inter-VLAN)",
+    "description": "VLAN sur switch Cisco : création, ports d'accès, trunks 802.1Q, VLAN natif, commandes de vérification et dépannage. Le routage inter-VLAN n'est pas abordé. 16 questions à 1 pt + 8 Vrai/Faux à 0,5 pt = 20 pts.",
+    "duree_minutes": 45,
+    "note_max": 20,
+    "questions": [
+      {
+        "type": "QCM_choix_unique",
+        "question": "Quel est le principal effet de la création de plusieurs VLAN sur un même switch ?",
+        "options": [
+          "A) Augmenter le débit de chaque port",
+          "B) Découper le switch en plusieurs domaines de diffusion (broadcast) séparés",
+          "C) Supprimer la table d'adresses MAC",
+          "D) Permettre aux postes de VLAN différents de communiquer sans routeur"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — concepts VLAN"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Sans routeur ni switch de niveau 3, un PC du VLAN 10 peut pinguer un PC du VLAN 20 branché sur le même switch.",
+        "reponse_correcte": "Faux",
+        "points": 0.5,
+        "source": "Cisco IOS — concepts VLAN"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Sur un switch Cisco sorti d'usine, à quel VLAN appartiennent tous les ports ?",
+        "options": [
+          "A) VLAN 0",
+          "B) VLAN 1",
+          "C) VLAN 99",
+          "D) Aucun VLAN"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — VLAN par défaut"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Le VLAN 1 peut être supprimé avec la commande « no vlan 1 ».",
+        "reponse_correcte": "Faux",
+        "points": 0.5,
+        "source": "Cisco IOS — VLAN par défaut"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Les VLAN 1002 à 1005 sont réservés (anciens VLAN Token Ring / FDDI) et ne peuvent pas être supprimés.",
+        "reponse_correcte": "Vrai",
+        "points": 0.5,
+        "source": "Cisco IOS — VLAN par défaut"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Vous devez créer le VLAN 10 et le nommer COMPTA. Quelle suite de commandes est correcte ?",
+        "options": [
+          "A) Switch(config)# vlan 10  puis  Switch(config-vlan)# name COMPTA",
+          "B) Switch# vlan 10 name COMPTA",
+          "C) Switch(config)# interface vlan 10  puis  description COMPTA",
+          "D) Switch(config)# vlan database 10 COMPTA"
+        ],
+        "reponse_correcte": "A",
+        "points": 1,
+        "source": "Cisco IOS — création de VLAN"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "La configuration des VLAN de la plage normale (1 à 1005) est enregistrée dans le fichier vlan.dat de la mémoire flash.",
+        "reponse_correcte": "Vrai",
+        "points": 0.5,
+        "source": "Cisco IOS — création de VLAN"
+      },
+      {
+        "type": "QCM_choix_multiple",
+        "question": "Le port Fa0/5 doit devenir un port d'accès du VLAN 10. Quelles commandes, saisies dans « interface fa0/5 », sont nécessaires ?",
+        "options": [
+          "A) switchport mode access",
+          "B) switchport access vlan 10",
+          "C) switchport trunk allowed vlan 10",
+          "D) encapsulation dot1q 10"
+        ],
+        "reponses_correctes": ["A", "B"],
+        "points": 1,
+        "source": "Cisco IOS — ports d'accès"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Comment affecter d'un coup les ports Fa0/1 à Fa0/8 au VLAN 20 ?",
+        "options": [
+          "A) interface fa0/1-8",
+          "B) interface range fa0/1 - 8  puis  switchport mode access  et  switchport access vlan 20",
+          "C) vlan 20 ports fa0/1-8",
+          "D) switchport access vlan 20 range 1-8"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — interface range"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Si on affecte un port au VLAN 30 avec « switchport access vlan 30 » alors que ce VLAN n'existe pas encore, le switch IOS le crée automatiquement.",
+        "reponse_correcte": "Vrai",
+        "points": 0.5,
+        "source": "Cisco IOS — ports d'accès"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Le port Fa0/5 est dans le VLAN 10. Dans « interface fa0/5 », la commande « no switchport access vlan » le remet dans le VLAN 1.",
+        "reponse_correcte": "Vrai",
+        "points": 0.5,
+        "source": "Cisco IOS — ports d'accès"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Vous supprimez le VLAN 20 avec « no vlan 20 ». Que deviennent les ports qui y étaient affectés ?",
+        "options": [
+          "A) Ils passent automatiquement dans le VLAN 1",
+          "B) Ils restent affectés au VLAN 20 inexistant et deviennent inactifs jusqu'à réaffectation",
+          "C) Ils passent en mode trunk",
+          "D) Ils sont désactivés par shutdown"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — suppression de VLAN"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Vous voulez remettre un switch à zéro, VLAN compris. Que faut-il faire en plus de « erase startup-config » avant « reload » ?",
+        "options": [
+          "A) Rien, les VLAN sont effacés avec la startup-config",
+          "B) delete flash:vlan.dat",
+          "C) no vlan all",
+          "D) clear vlan brief"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — suppression de VLAN"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Deux switchs portent chacun les VLAN 10 et 20. Quel type de lien faut-il configurer entre eux pour que les deux VLAN passent sur un seul câble ?",
+        "options": [
+          "A) Un port d'accès dans le VLAN 1",
+          "B) Un lien trunk 802.1Q",
+          "C) Une EtherChannel obligatoire",
+          "D) Deux câbles croisés, un par VLAN, est la seule solution"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — trunks 802.1Q"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Que fait la norme 802.1Q sur une trame qui traverse un trunk ?",
+        "options": [
+          "A) Elle chiffre la trame",
+          "B) Elle insère une étiquette (tag) de 4 octets contenant notamment le numéro de VLAN",
+          "C) Elle remplace l'adresse MAC source par celle du switch",
+          "D) Elle ajoute un en-tête IP"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — trunks 802.1Q"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Quelle commande force l'interface Gi0/1 en mode trunk ?",
+        "options": [
+          "A) switchport mode trunk",
+          "B) switchport trunk enable",
+          "C) trunk on",
+          "D) switchport mode dynamic auto"
+        ],
+        "reponse_correcte": "A",
+        "points": 1,
+        "source": "Cisco IOS — trunks 802.1Q"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Vous voulez que le trunk Gi0/1 ne transporte que les VLAN 10, 20 et 99. Quelle commande saisir ?",
+        "options": [
+          "A) switchport trunk allowed vlan 10,20,99",
+          "B) switchport access vlan 10,20,99",
+          "C) switchport trunk native vlan 10,20,99",
+          "D) vlan allowed 10,20,99"
+        ],
+        "reponse_correcte": "A",
+        "points": 1,
+        "source": "Cisco IOS — trunks 802.1Q"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "Sur un trunk 802.1Q, les trames du VLAN natif circulent sans étiquette (non taguées).",
+        "reponse_correcte": "Vrai",
+        "points": 0.5,
+        "source": "Cisco IOS — VLAN natif"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Par bonne pratique, vous voulez que le VLAN natif du trunk Gi0/1 soit le VLAN 99 au lieu du VLAN 1. Quelle commande utiliser ?",
+        "options": [
+          "A) switchport native vlan 99",
+          "B) switchport trunk native vlan 99",
+          "C) vlan 99 native",
+          "D) switchport access native 99"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — VLAN natif"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Le switch affiche le message CDP « Native VLAN mismatch » sur le trunk Gi0/1. Quelle est la cause ?",
+        "options": [
+          "A) Le VLAN natif n'est pas le même aux deux extrémités du trunk",
+          "B) Le câble est défectueux",
+          "C) Le port Gi0/1 est configuré en mode access",
+          "D) Le VLAN 1 a été supprimé"
+        ],
+        "reponse_correcte": "A",
+        "points": 1,
+        "source": "Cisco IOS — VLAN natif"
+      },
+      {
+        "type": "QCM_choix_multiple",
+        "question": "Quelles commandes permettent de vérifier la configuration des VLAN et des trunks ?",
+        "options": [
+          "A) show vlan brief",
+          "B) show interfaces trunk",
+          "C) show interfaces fa0/5 switchport",
+          "D) show ip route"
+        ],
+        "reponses_correctes": ["A", "B", "C"],
+        "points": 1,
+        "source": "Cisco IOS — commandes de vérification"
+      },
+      {
+        "type": "Vrai_Faux",
+        "question": "La commande « show vlan brief » affiche aussi les ports configurés en trunk dans la colonne « Ports » de chaque VLAN.",
+        "reponse_correcte": "Faux",
+        "points": 0.5,
+        "source": "Cisco IOS — commandes de vérification"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "PC1 (VLAN 10, 192.168.10.1/24) est sur SW1 et PC2 (VLAN 10, 192.168.10.2/24) sur SW2. Le lien SW1–SW2 est configuré en port d'accès du VLAN 1. Le ping PC1 → PC2 échoue. Que faut-il corriger ?",
+        "options": [
+          "A) Mettre PC1 et PC2 dans le VLAN 1",
+          "B) Configurer le lien SW1–SW2 en trunk (switchport mode trunk) aux deux extrémités",
+          "C) Ajouter une passerelle par défaut sur les PC",
+          "D) Changer le masque des PC en /16"
+        ],
+        "reponse_correcte": "B",
+        "points": 1,
+        "source": "Cisco IOS — dépannage VLAN"
+      },
+      {
+        "type": "QCM_choix_unique",
+        "question": "Sur SW2, « show interfaces trunk » montre que le VLAN 20 est autorisé sur Gi0/1 mais il n'apparaît pas dans « Vlans allowed and active in management domain ». Les PC du VLAN 20 ne communiquent pas entre switchs. Cause probable ?",
+        "options": [
+          "A) Le VLAN 20 n'a pas été créé sur SW2",
+          "B) Le câble est en cuivre au lieu de fibre",
+          "C) Le VLAN natif est le VLAN 99",
+          "D) Le trunk utilise l'encapsulation 802.1Q"
+        ],
+        "reponse_correcte": "A",
+        "points": 1,
+        "source": "Cisco IOS — dépannage VLAN"
+      }
+    ]
+  }
+}

@@ -255,7 +255,7 @@ $typeLabels = ['qcm' => 'QCM', 'vrai_faux' => 'V/F', 'texte_libre' => 'Libre', '
                                 <?php endif; ?>
                                 <?php if ($pratique): ?>
                                     <?php $gid = (int)(json_decode($e['meta_json'] ?? '{}', true)['groupe_id'] ?? 0); ?>
-                                    <a href="gestion_impression.php?type=cc<?= min(2, max(1, (int)$e['numero'])) ?>_pratique&module_id=<?= $moduleId ?><?= $gid ? '&groupe_id=' . $gid : '' ?>" class="btn btn-sm btn-outline-warning" title="Saisir les notes"><i class="bi bi-grid-3x3-gap"></i></a>
+                                    <a href="gestion_impression.php?type=cc<?= min(3, max(1, (int)$e['numero'])) ?>_pratique&module_id=<?= $moduleId ?><?= $gid ? '&groupe_id=' . $gid : '' ?>" class="btn btn-sm btn-outline-warning" title="Saisir les notes"><i class="bi bi-grid-3x3-gap"></i></a>
                                 <?php endif; ?>
                                 <?php if (!$pratique): ?>
                                     <a href="preview_eval.php?id=<?= $e['id'] ?>" target="_blank" class="btn btn-sm btn-outline-warning" title="Prévisualiser comme stagiaire"><i class="bi bi-eye"></i></a>
@@ -316,7 +316,7 @@ $typeLabels = ['qcm' => 'QCM', 'vrai_faux' => 'V/F', 'texte_libre' => 'Libre', '
                         </div>
                         <div class="col-5">
                             <label class="form-label fw-semibold">N° CC</label>
-                            <input type="number" name="numero" id="fNumero" class="form-control" min="1" max="9" value="<?= (int)($f['numero'] ?? 1) ?>">
+                            <input type="number" name="numero" id="fNumero" class="form-control" min="1" max="99" value="<?= (int)($f['numero'] ?? 1) ?>">
                         </div>
                     </div>
                     <div class="mb-3">
@@ -416,6 +416,10 @@ $typeLabels = ['qcm' => 'QCM', 'vrai_faux' => 'V/F', 'texte_libre' => 'Libre', '
                             <option value="sel">Sélection actuelle</option>
                         </select>
                         <input type="search" id="qFiltre" class="form-control form-control-sm" placeholder="Filtrer…" style="max-width:180px">
+                        <button type="button" class="btn btn-sm btn-success" onclick="tirageBanque(20)"
+                                title="Coche toutes les questions du module : chaque stagiaire en reçoit 20 tirées au hasard">
+                            <i class="bi bi-shuffle me-1"></i>Toute la banque + tirage 20
+                        </button>
                         <button type="button" class="btn btn-sm btn-outline-primary" onclick="cocher(true)">Tout</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="cocher(false)">Aucune</button>
                     </div>
@@ -510,6 +514,20 @@ if (form) {
         });
     }
     window.cocher = v => form.querySelectorAll('.q-row:not(.d-none-filter) .q-check').forEach(c => c.checked = v) || majCompteur();
+    // Coche toute la banque du module choisi et règle le tirage aléatoire par stagiaire
+    window.tirageBanque = n => {
+        const mod = $('#fModule').value;
+        const banque = [...form.querySelectorAll('.q-row[data-module="' + mod + '"] .q-check')];
+        if (!banque.length) return _toast('La banque de ce module est vide.', 'danger');
+        banque.forEach(c => c.checked = true);
+        $('[name=nb_questions]').value = n;
+        $('#qSource').value = mod;
+        $('#qFiltre').value = '';
+        filtrer(); majCompteur();
+        const total = form.querySelectorAll('.q-check:checked').length;
+        if (total > n) _toast(total + ' questions cochées, ' + n + ' tirées au hasard par stagiaire. Pensez à enregistrer.', 'success');
+        else _toast('Seulement ' + total + ' question(s) cochée(s) : tous les stagiaires auront les mêmes.', 'danger');
+    };
 
     form.addEventListener('input', majForm);
     form.addEventListener('change', e => { majForm(); if (e.target.classList.contains('q-check')) majCompteur(); });

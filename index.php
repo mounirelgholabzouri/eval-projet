@@ -16,8 +16,18 @@ $stagGroupeId = (int)$_SESSION['stagiaire_groupe_id'];
 $stagGroupe   = $_SESSION['stagiaire_groupe_nom'];
 $stagAnnee    = $_SESSION['stagiaire_annee'];
 
+// Groupe à jour (l'admin peut avoir changé le stagiaire de groupe depuis sa connexion)
+if ($stagFrais = getStagiaire($stagiaireId)) {
+    $stagGroupeId = (int)$stagFrais['groupe_id'];
+    $stagGroupe   = $stagFrais['groupe_nom'];
+    $_SESSION['stagiaire_groupe_id']  = $stagGroupeId;
+    $_SESSION['stagiaire_groupe_nom'] = $stagGroupe;
+}
+
 $erreurs = [];
 $evaluations = getEvaluationsActives($stagiaireId);
+require_once __DIR__ . '/includes/simulateur.php';
+$simuCC = simuCCEnCours($stagGroupeId); // CC simulateur ouvert pour le groupe
 
 // Types de questions par évaluation (pour info stagiaire)
 $pdo = getDB();
@@ -31,6 +41,7 @@ foreach ($stmt->fetchAll() as $row) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfToken();
+    if (($_POST['evaluation_id'] ?? '') === 'simulateur') redirect('simulateur.php');
     $evaluationId = (int)($_POST['evaluation_id'] ?? 0);
     if ($evaluationId <= 0) $erreurs[] = "Veuillez sélectionner une évaluation.";
 
@@ -109,7 +120,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <strong><?= sanitize($stagPrenom) ?> <?= sanitize(strtoupper($stagNom)) ?></strong>
                             <span class="text-muted ms-2 small">— <?= sanitize($stagGroupe) ?> · <?= sanitize($stagAnnee) ?></span>
                         </div>
-                        <a href="logout_stagiaire.php" class="btn btn-sm btn-outline-secondary ms-3" title="Se déconnecter">
+                        <a href="simulateur.php" target="_blank" class="btn btn-sm btn-primary ms-auto" title="Ouvrir le simulateur">
+                            <i class="bi bi-controller me-1"></i>Simulateur
+                        </a>
+                        <a href="logout_stagiaire.php" class="btn btn-sm btn-outline-secondary ms-2" title="Se déconnecter">
                             <i class="bi bi-box-arrow-right"></i>
                         </a>
                     </div>
@@ -125,7 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </div>
                     <?php endif; ?>
 
-                    <?php if (empty($evaluations)): ?>
+                    <?php if (empty($evaluations) && !$simuCC): ?>
                         <div class="alert alert-warning">
                             <i class="bi bi-info-circle me-2"></i>
                             Aucune évaluation disponible pour le moment. Contactez votre formateur.
@@ -161,6 +175,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             <?= sanitize($ev['nom']) ?> (<?= $ev['duree_minutes'] ?> min)
                                         </option>
                                     <?php endforeach; ?>
+                                    <?php if ($simuCC): ?>
+                                        <option value="simulateur" data-types="Exercices pratiques dans le simulateur (labs)<?= $simuCC['fin'] ? ', jusqu\'à ' . date('H:i', strtotime($simuCC['fin'])) : '' ?>">
+                                            <?= sanitize($simuCC['titre']) ?> — Simulateur (labs)
+                                        </option>
+                                    <?php endif; ?>
                                 </select>
                                 <div id="module-info" class="mt-2" style="display:none">
                                     <div class="alert alert-info rounded-3 py-2 small mb-0">

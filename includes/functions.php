@@ -399,6 +399,56 @@ function getQuestionsModule(int $moduleId): array {
     return getQuestionsByIds($stmt->fetchAll(PDO::FETCH_COLUMN));
 }
 
+/**
+ * Enregistre le taux de réussite des questions pour un groupe (table questions_stats, migration
+ * db/migrations/questions_stats.php). $stats : [question_id => ['n' => nb réponses, 'ok' => nb justes]].
+ */
+function enregistrerStatsQuestions(int $groupeId, array $stats): void {
+    $up = getDB()->prepare("INSERT INTO questions_stats (question_id, groupe_id, nb_reponses, nb_justes, taux)
+                            VALUES (?, ?, ?, ?, ?)
+                            ON DUPLICATE KEY UPDATE nb_reponses = VALUES(nb_reponses), nb_justes = VALUES(nb_justes),
+                                                    taux = VALUES(taux), updated_at = CURRENT_TIMESTAMP");
+    foreach ($stats as $qid => $s) {
+        $n = (int)$s['n']; $ok = (int)$s['ok'];
+        $up->execute([(int)$qid, $groupeId, $n, $ok, $n ? round($ok / $n * 100, 2) : 0]);
+    }
+}
+
+/**
+ * Taux de réussite des questions d'un module, calculé en direct sur TOUTES les sessions terminées
+ * (tous groupes, toutes évaluations, y compris EFM multi-modules) : une réponse = un couple
+ * (session, question), juste si is_correct = 1.
+ * Retour : [qid => ['n' => nb réponses, 'ok' => nb justes, 'taux' => %, 'groupes' => [nom => %]]].
+ */
+function getStatsQuestionsModule(int $moduleId): array {
+    $stmt = getDB()->prepare("
+        SELECT x.question_id, COALESCE(g.nom, NULLIF(TRIM(x.groupe_libre), ''), 'Sans groupe') AS groupe,
+               COUNT(*) AS n, SUM(x.ok) AS ok
+        FROM (
+            SELECT r.question_id, r.session_id, MAX(se.groupe_id) AS groupe_id,
+                   MAX(se.groupe_libre) AS groupe_libre, MAX(COALESCE(r.is_correct, 0)) AS ok
+            FROM reponses_stagiaires r
+            JOIN questions q     ON q.id  = r.question_id
+            JOIN sessions_eval se ON se.id = r.session_id
+            WHERE q.module_id = ? AND se.statut = 'termine'
+            GROUP BY r.question_id, r.session_id
+        ) x
+        LEFT JOIN groupes g ON g.id = x.groupe_id
+        GROUP BY x.question_id, groupe
+        ORDER BY groupe");
+    $stmt->execute([$moduleId]);
+    $res = [];
+    foreach ($stmt->fetchAll() as $r) {
+        $qid = (int)$r['question_id']; $n = (int)$r['n']; $ok = (int)$r['ok'];
+        $res[$qid]['n']  = ($res[$qid]['n']  ?? 0) + $n;
+        $res[$qid]['ok'] = ($res[$qid]['ok'] ?? 0) + $ok;
+        $res[$qid]['groupes'][$r['groupe']] = $n ? $ok / $n * 100 : 0;
+    }
+    foreach ($res as &$s) $s['taux'] = $s['n'] ? round($s['ok'] / $s['n'] * 100) : 0;
+    unset($s);
+    return $res;
+}
+
 /** Questions posées lors d'une session : tirage figé, sinon (anciennes sessions) celles de l'évaluation. */
 function questionIdsSession(array $session): array {
     $ids = !empty($session['questions_ids']) ? (json_decode($session['questions_ids'], true) ?: []) : [];
@@ -472,6 +522,15 @@ function creerSession(string $nom, string $prenom, ?int $groupeId, string $group
 
     $eval = getEvaluation($evaluationId);
     if (!$eval) throw new \InvalidArgumentException("Évaluation $evaluationId introuvable.");
+
+    // Groupe réel du stagiaire en base (la session PHP peut garder un groupe périmé
+    // si l'admin a changé le stagiaire de groupe après sa connexion)
+    if ($stagiaireId) {
+        $g = $pdo->prepare("SELECT groupe_id FROM stagiaires WHERE id = ?");
+        $g->execute([$stagiaireId]);
+        $gid = $g->fetchColumn();
+        if ($gid) $groupeId = (int)$gid;
+    }
 
     // Liste figée pour la session : tirage aléatoire si un quota est défini
     $questionsIds = getQuestionIdsEvaluation($evaluationId);
@@ -937,10 +996,53 @@ function modifierStagiaire(int $id, string $nom, string $prenom, int $groupeId, 
         $numeroClasse = nextNumeroClasse($groupeId);
         $pdo->prepare("UPDATE stagiaires SET nom=?, prenom=?, groupe_id=?, annee_scolaire=?, login=?, numero_classe=? WHERE id=?")
             ->execute([$nom, $prenom, $groupeId, $annee, $login, $numeroClasse, $id]);
+        transfererEvaluationsStagiaire($id, $groupeId); // ses évaluations suivent le stagiaire
     } else {
         $pdo->prepare("UPDATE stagiaires SET nom=?, prenom=?, groupe_id=?, annee_scolaire=?, login=? WHERE id=?")
             ->execute([$nom, $prenom, $groupeId, $annee, $login, $id]);
     }
+}
+
+/**
+ * Rattache les évaluations d'un stagiaire à son (nouveau) groupe :
+ *  - sessions_eval.groupe_id (CC théoriques, EFM) ;
+ *  - notes de CC pratique : déplacées vers la grille du même module + numéro du nouveau groupe
+ *    (créée si besoin). Si le stagiaire a déjà une note sur la grille d'arrivée, l'ancienne est conservée telle quelle.
+ * Idempotent. Retourne ['sessions' => n, 'cc_pratique' => n, 'conflits' => n].
+ */
+function transfererEvaluationsStagiaire(int $stagiaireId, int $groupeId): array {
+    $pdo = getDB();
+    $res = ['sessions' => 0, 'cc_pratique' => 0, 'conflits' => 0];
+    if ($groupeId <= 0) return $res;
+
+    $u = $pdo->prepare("UPDATE sessions_eval SET groupe_id = ? WHERE stagiaire_id = ? AND (groupe_id IS NULL OR groupe_id <> ?)");
+    $u->execute([$groupeId, $stagiaireId, $groupeId]);
+    $res['sessions'] = $u->rowCount();
+
+    $q = $pdo->prepare("SELECT n.id, e.module_id, e.numero, e.duree_minutes, e.note_max
+                        FROM cc_pratique_notes n JOIN evaluations e ON e.id = n.evaluation_id
+                        WHERE n.stagiaire_id = ? AND e.type = 'cc' AND e.mode = 'pratique'
+                          AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(e.meta_json, '$.groupe_id')) AS UNSIGNED), 0) <> ?");
+    $q->execute([$stagiaireId, $groupeId]);
+    foreach ($q->fetchAll() as $n) {
+        $f = $pdo->prepare("SELECT id FROM evaluations WHERE module_id = ? AND type = 'cc' AND mode = 'pratique' AND numero = ?
+                            AND JSON_UNQUOTE(JSON_EXTRACT(meta_json, '$.groupe_id')) = ? ORDER BY id LIMIT 1");
+        $f->execute([(int)$n['module_id'], (int)$n['numero'], (string)$groupeId]);
+        $cible = (int)$f->fetchColumn();
+        if (!$cible) {
+            $cible = creerEvaluation([
+                'module_id' => (int)$n['module_id'], 'type' => 'cc', 'mode' => 'pratique', 'numero' => (int)$n['numero'],
+                'duree_minutes' => (int)($n['duree_minutes'] ?: 60), 'note_max' => (float)($n['note_max'] ?: 20), 'actif' => true,
+                'meta' => ['numero' => (int)$n['numero'], 'groupe_id' => $groupeId],
+            ]);
+        }
+        $x = $pdo->prepare("SELECT 1 FROM cc_pratique_notes WHERE evaluation_id = ? AND stagiaire_id = ?");
+        $x->execute([$cible, $stagiaireId]);
+        if ($x->fetchColumn()) { $res['conflits']++; continue; }
+        $pdo->prepare("UPDATE cc_pratique_notes SET evaluation_id = ? WHERE id = ?")->execute([$cible, (int)$n['id']]);
+        $res['cc_pratique']++;
+    }
+    return $res;
 }
 
 function supprimerStagiaire(int $id): bool {

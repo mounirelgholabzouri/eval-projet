@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../includes/admin_auth.php';
 require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/spreadsheet.php';
+require_once __DIR__ . '/../includes/cc_pratique.php';
 
 $pdo = getDB();
 $msg = ''; $erreur = '';
@@ -10,52 +11,167 @@ $msg = ''; $erreur = '';
 $TYPES = [
     'cc1_pratique'  => ['label' => 'CC1 Pratique',  'source' => 'pratique',  'numero' => 1, 'note_max' => 20, 'color' => 'primary', 'icon' => 'bi-1-circle-fill'],
     'cc2_pratique'  => ['label' => 'CC2 Pratique',  'source' => 'pratique',  'numero' => 2, 'note_max' => 20, 'color' => 'success', 'icon' => 'bi-2-circle-fill'],
-    'cc3_theorique' => ['label' => 'CC3 Théorique', 'source' => 'theorique', 'note_max' => 20, 'color' => 'warning', 'icon' => 'bi-3-circle-fill'],
+    'cc3_pratique'  => ['label' => 'CC3 Pratique',  'source' => 'pratique',  'numero' => 3, 'note_max' => 20, 'color' => 'warning', 'icon' => 'bi-3-circle-fill'],
     'efm'           => ['label' => 'EFM',            'source' => 'efm',       'note_max' => 40, 'color' => 'danger',  'icon' => 'bi-award-fill'],
 ];
-const CC_CELLS = ['p1q1','p1q2','p2q1','p2q2','p3q1','p3q2','p4'];
-const CC_MAX   = ['p1q1'=>2.5,'p1q2'=>2.5,'p2q1'=>2.5,'p2q2'=>2.5,'p3q1'=>2.5,'p3q2'=>2.5,'p4'=>5.0];
-const STEP     = 0.5;
 // Modèle d'import des totaux CC1/CC2 pratique (ordre figé)
 const CC_IMPORT_HEADERS = ['ID', 'NOM', 'PRENOM', 'TOTAL', 'ABSENT'];
 
 // ── Helpers ───────────────────────────────────────────────────
-function distribuer(float $total): array {
-    $unit = (int)round($total / STEP);
-    $maxU = array_map(fn($m) => (int)round($m / STEP), CC_MAX);
-    $order = CC_CELLS; shuffle($order);
-    $res = array_fill_keys(CC_CELLS, 0.0); $rem = $unit; $n = count($order);
-    for ($i = 0; $i < $n; $i++) {
-        $c = $order[$i];
-        if ($i === $n - 1) { $val = max(0, min($rem, $maxU[$c])); }
-        else {
-            $fut = 0; foreach (array_slice($order, $i+1) as $x) $fut += $maxU[$x];
-            $val = mt_rand(max(0, $rem-$fut), min($maxU[$c], $rem));
-        }
-        $res[$c] = round($val * STEP, 2); $rem -= $val;
+function fmtN($v): string { if ($v===null||$v==='') return ''; $s=rtrim(rtrim(number_format((float)$v,2,'.',''  ),'0'),'.'); return $s===''?'0':$s; }
+// ── Regroupement des contrôles → CC1 / CC2 ; CC3 = évaluation de synthèse ──
+// Les contrôles théoriques d'un module passés par un groupe (dans l'ordre numéro, puis création)
+// sont découpés en 2 parties consécutives (8 → 4+4, 7 → 4+3) ; la moyenne de chaque partie
+// devient le total des grilles CC1 et CC2 Pratique du groupe.
+// CC3 : évaluation théorique de 20 questions tirées de la banque du module, réparties par taux de
+// réussite : 5 au hasard dans chaque tranche (≥ 80 %, 50–80 %, 20–50 %, < 20 %). Taux du groupe
+// si assez de réponses, sinon taux tous groupes confondus. Sa note devient la grille CC3.
+const SEUIL_CONTROLE_PASSE = 0.30; // part du groupe ayant passé un contrôle pour qu'il compte (absents = 0)
+const CC3_PAR_TRANCHE      = 5;
+const CC3_TRANCHES         = [     // [taux min inclus, taux max exclu, libellé]
+    [0.80, 1.01, '≥ 80 %'],
+    [0.50, 0.80, '50 – 80 %'],
+    [0.20, 0.50, '20 – 50 %'],
+    [0.00, 0.20, '< 20 %'],
+];
+const CC3_NB_QUESTIONS     = CC3_PAR_TRANCHE * 4;
+const CC3_MIN_REPONSES     = 3;    // nb minimal de stagiaires ayant eu la question (évite 1/1 = 100 %)
+
+function trancheCC3(float $taux): int {
+    foreach (CC3_TRANCHES as $i => [$min, $max]) if ($taux >= $min && $taux < $max) return $i;
+    return count(CC3_TRANCHES) - 1;
+}
+
+function estRegroupe(?string $metaJson): bool {
+    return !empty((json_decode($metaJson ?? '{}', true) ?: [])['regroupe']);
+}
+/** Évaluation CC3 de synthèse (créée depuis les questions tirées par tranche de réussite) ? */
+function estCC3Synthese(?string $metaJson): bool {
+    return !empty((json_decode($metaJson ?? '{}', true) ?: [])['cc3_groupe_id']);
+}
+function decouper2(array $ids): array {
+    $n = count($ids);
+    if (!$n) return [];
+    $t = intdiv($n + 1, 2);
+    return array_values(array_filter([array_slice($ids, 0, $t), array_slice($ids, $t)]));
+}
+function findEvalCC3(PDO $pdo, int $mid, int $gid): ?array {
+    $s = $pdo->prepare("SELECT e.id, e.nom, e.actif FROM evaluations e WHERE e.module_id = ? AND " . CATEG_SQL['cc_theorique'] . "
+                        AND JSON_UNQUOTE(JSON_EXTRACT(e.meta_json, '$.cc3_groupe_id')) = ? ORDER BY e.id DESC LIMIT 1");
+    $s->execute([$mid, (string)$gid]);
+    return $s->fetch() ?: null;
+}
+/** Notes /20 de l'évaluation CC3 (dernière session terminée ; absent = 0) : [sid => note] ou null si non passée. */
+function notesEvalCC3(PDO $pdo, int $evalId, int $groupeId, array $roster): ?array {
+    $q = $pdo->prepare("SELECT stagiaire_id, pourcentage FROM sessions_eval
+                        WHERE evaluation_id = ? AND groupe_id = ? AND statut = 'termine' ORDER BY date_fin");
+    $q->execute([$evalId, $groupeId]);
+    $notes = [];
+    foreach ($q->fetchAll() as $r) {
+        $sid = (int)$r['stagiaire_id'];
+        if (isset($roster[$sid])) $notes[$sid] = (float)$r['pourcentage'] / 5;
     }
-    if ($rem) $res['p4'] = round(min(5.0, max(0.0, $res['p4'] + $rem * STEP)), 2);
+    if (!$notes) return null;
+    $res = [];
+    foreach ($roster as $sid => $_) $res[$sid] = snapNote($notes[$sid] ?? 0.0);
     return $res;
 }
-function snapNote(float $n): float { return max(0.0, min(20.0, round($n * 2) / 2)); }
-function fmtN($v): string { if ($v===null||$v==='') return ''; $s=rtrim(rtrim(number_format((float)$v,2,'.',''  ),'0'),'.'); return $s===''?'0':$s; }
-const CATEG_SQL = [
-    'cc_pratique'  => "e.type = 'cc' AND e.mode = 'pratique'",
-    'cc_theorique' => "e.type = 'cc' AND e.mode = 'theorique'",
-    'efm'          => "e.type = 'efm'",
-];
-function findEvalCC(PDO $pdo, int $mid, int $gid, int $num): ?int {
-    $s = $pdo->prepare("SELECT e.id FROM evaluations e WHERE e.module_id=? AND " . CATEG_SQL['cc_pratique'] . " AND e.numero=? AND JSON_UNQUOTE(JSON_EXTRACT(e.meta_json,'$.groupe_id'))=? LIMIT 1");
-    $s->execute([$mid, $num, (string)$gid]);
-    $id = $s->fetchColumn();
-    return $id ? (int)$id : null;
+/**
+ * Tirage des questions du CC3 dans la banque du module, par tranche de taux de réussite.
+ * Taux d'une question = dernière réponse de chaque stagiaire (sessions terminées, hors évaluations CC3) :
+ * celui du groupe s'il a ≥ CC3_MIN_REPONSES réponses, sinon tous groupes confondus (≥ CC3_MIN_REPONSES),
+ * sinon la question est ignorée (jamais assez posée).
+ * 5 questions au hasard par tranche ; une tranche trop petite est complétée par la tranche la plus proche.
+ * Retourne ['choisies' => [qid…], 'stats' => [qid => ['texte','n','ok','taux','source','tranche']],
+ *           'stats_groupe' => [qid => ['n','ok']], 'dispo' => [tranche => nb], 'nb_eligibles' => n]
+ */
+function selectionnerQuestionsCC3(PDO $pdo, int $moduleId, int $groupeId, array $roster): array {
+    $nbT = count(CC3_TRANCHES);
+    $res = ['choisies' => [], 'stats' => [], 'stats_groupe' => [], 'dispo' => array_fill(0, $nbT, 0), 'nb_eligibles' => 0];
+    $q = $pdo->prepare("SELECT s.stagiaire_id, s.groupe_id, r.question_id, MAX(COALESCE(r.is_correct, 0)) AS ok,
+                               MAX(s.date_fin) AS date_fin
+                        FROM reponses_stagiaires r
+                        JOIN sessions_eval s ON s.id = r.session_id
+                        JOIN questions q     ON q.id = r.question_id
+                        LEFT JOIN evaluations e ON e.id = s.evaluation_id
+                        WHERE q.module_id = ? AND s.statut = 'termine'
+                          AND JSON_EXTRACT(COALESCE(e.meta_json, '{}'), '$.cc3_groupe_id') IS NULL
+                        GROUP BY r.session_id, s.stagiaire_id, s.groupe_id, r.question_id
+                        ORDER BY date_fin");
+    $q->execute([$moduleId]);
+    $grp = []; $tous = [];
+    foreach ($q->fetchAll() as $r) {
+        $sid = (int)$r['stagiaire_id']; $qid = (int)$r['question_id']; $ok = (int)$r['ok'];
+        $tous[$qid][$sid] = $ok;                                   // dernière réponse du stagiaire
+        if ((int)$r['groupe_id'] === $groupeId && isset($roster[$sid])) $grp[$qid][$sid] = $ok;
+    }
+    foreach ($grp as $qid => $p) $res['stats_groupe'][$qid] = ['n' => count($p), 'ok' => array_sum($p)];
+    $minGrp = max(1, min(CC3_MIN_REPONSES, count($roster)));
+    $textes = [];
+    if ($tous) {
+        $in = implode(',', array_fill(0, count($tous), '?'));
+        $t = $pdo->prepare("SELECT id, texte FROM questions WHERE id IN ($in)");
+        $t->execute(array_keys($tous));
+        $textes = $t->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+    $parTranche = array_fill(0, $nbT, []);
+    foreach ($tous as $qid => $pTous) {
+        if (!isset($textes[$qid])) continue;
+        if (isset($grp[$qid]) && count($grp[$qid]) >= $minGrp) { $p = $grp[$qid]; $src = 'groupe'; }
+        elseif (count($pTous) >= CC3_MIN_REPONSES)             { $p = $pTous;      $src = 'tous'; }
+        else continue;
+        $n = count($p); $ok = array_sum($p); $taux = $ok / $n; $tr = trancheCC3($taux);
+        $res['stats'][$qid] = ['texte' => $textes[$qid], 'n' => $n, 'ok' => $ok, 'taux' => $taux, 'source' => $src, 'tranche' => $tr];
+        $parTranche[$tr][] = $qid;
+    }
+    foreach ($parTranche as $tr => &$l) { $res['dispo'][$tr] = count($l); shuffle($l); } unset($l);
+    $res['nb_eligibles'] = count($res['stats']);
+    // 1er passage : 5 par tranche ; 2e : les places manquantes sont prises dans la tranche voisine la plus proche
+    $pris = array_fill(0, $nbT, []);
+    foreach ($parTranche as $tr => &$l) $pris[$tr] = array_splice($l, 0, CC3_PAR_TRANCHE); unset($l);
+    foreach (array_keys($pris) as $tr) {
+        for ($d = 1; count($pris[$tr]) < CC3_PAR_TRANCHE && $d < $nbT; $d++) {
+            foreach ([$tr - $d, $tr + $d] as $v) {
+                if (!isset($parTranche[$v])) continue;
+                $manque = CC3_PAR_TRANCHE - count($pris[$tr]);
+                if ($manque > 0) $pris[$tr] = array_merge($pris[$tr], array_splice($parTranche[$v], 0, $manque));
+            }
+        }
+    }
+    foreach ($pris as $l) foreach ($l as $qid) $res['choisies'][] = $qid;
+    // Ordre final : du plus réussi au moins réussi
+    usort($res['choisies'], fn($a, $b) => $res['stats'][$b]['taux'] <=> $res['stats'][$a]['taux']);
+    return $res;
 }
-function getOrCreateEvalCC(PDO $pdo, int $mid, int $gid, int $num): int {
-    return findEvalCC($pdo, $mid, $gid, $num) ?? creerEvaluation([
-        'module_id' => $mid, 'type' => 'cc', 'mode' => 'pratique', 'numero' => $num,
-        'duree_minutes' => 60, 'note_max' => 20, 'actif' => true,
-        'meta' => ['numero' => $num, 'groupe_id' => $gid],
-    ]);
+/** ['controles' => [id => nom], 'parties' => [[ids]…], 'notes' => [sid => [p => note]], 'detail' => [sid => [id => note]]] */
+function calculerRegroupement(PDO $pdo, int $moduleId, int $groupeId, array $roster): array {
+    $res = ['controles' => [], 'parties' => [], 'notes' => [], 'detail' => []];
+    if (!$roster) return $res;
+    $ev = $pdo->prepare("SELECT id, nom, meta_json FROM evaluations
+                         WHERE module_id = ? AND type = 'cc' AND mode = 'theorique' ORDER BY numero, id");
+    $ev->execute([$moduleId]);
+    $q = $pdo->prepare("SELECT stagiaire_id, pourcentage FROM sessions_eval
+                        WHERE evaluation_id = ? AND groupe_id = ? AND statut = 'termine' ORDER BY date_fin");
+    foreach ($ev->fetchAll() as $e) {
+        if (estRegroupe($e['meta_json']) || estCC3Synthese($e['meta_json'])) continue;
+        $q->execute([(int)$e['id'], $groupeId]);
+        $notes = [];
+        foreach ($q->fetchAll() as $r) {          // dernière session terminée du stagiaire
+            $sid = (int)$r['stagiaire_id'];
+            if (isset($roster[$sid])) $notes[$sid] = round((float)$r['pourcentage'] / 5, 2);
+        }
+        if (count($notes) / count($roster) < SEUIL_CONTROLE_PASSE) continue;
+        $res['controles'][(int)$e['id']] = $e['nom'];
+        foreach ($roster as $sid => $_) $res['detail'][$sid][(int)$e['id']] = $notes[$sid] ?? 0.0; // absent = 0
+    }
+    $res['parties'] = decouper2(array_keys($res['controles']));
+    foreach ($roster as $sid => $_) {
+        foreach ($res['parties'] as $p => $ids) {
+            $v = array_map(fn($id) => $res['detail'][$sid][$id], $ids);
+            $res['notes'][$sid][$p] = snapNote(array_sum($v) / count($v)); // arrondi au demi-point
+        }
+    }
+    return $res;
 }
 
 // ── Helpers import "récap" multi-modules (1 feuille Excel = 1 module) ──
@@ -146,6 +262,7 @@ function parseRecapNote(string $raw): ?array {
 
 // ── Paramètres ────────────────────────────────────────────────
 $type      = $_GET['type'] ?? $_POST['type'] ?? 'cc1_pratique';
+if ($type === 'cc3_theorique') $type = 'cc3_pratique'; // ancien onglet CC3 (anciens liens)
 if (!array_key_exists($type, $TYPES)) $type = 'cc1_pratique';
 $cfg       = $TYPES[$type];
 $isPrat    = $cfg['source'] === 'pratique';
@@ -402,23 +519,126 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['recap_confirm'])) {
     }
 }
 
-// ── POST : Générer CC1/CC2 depuis CC3 ────────────────────────
+// ── POST : Préparer le CC3 (5 questions par tranche de réussite → évaluation théorique) ─
+$cc3Prep = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['cc3_preview']) || isset($_POST['cc3_confirm']))) {
+    verifyCsrfToken();
+    if (!$groupeId || !$moduleId) { $erreur = "Sélectionnez un groupe et un module."; }
+    else {
+        $rg  = calculerRegroupement($pdo, $moduleId, $groupeId, $roster);
+        $sel = selectionnerQuestionsCC3($pdo, $moduleId, $groupeId, $roster);
+        enregistrerStatsQuestions($groupeId, $sel['stats_groupe']); // taux de réussite du groupe → banque de questions
+        if (!$sel['choisies']) {
+            $erreur = "Aucune question de ce module n'a encore assez de réponses (minimum " . CC3_MIN_REPONSES . ") pour calculer un taux de réussite.";
+        } elseif (isset($_POST['cc3_confirm'])) {
+            $existante = findEvalCC3($pdo, $moduleId, $groupeId);
+            $pdo->beginTransaction();
+            try {
+                $d = [
+                    'module_id' => $moduleId, 'type' => 'cc', 'mode' => 'theorique', 'numero' => 3,
+                    'contenu' => 'Synthèse ' . $groupeNom, 'duree_minutes' => 30, 'note_max' => 20,
+                    'actif' => !empty($_POST['cc3_actif']), 'question_ids' => $sel['choisies'],
+                    'meta' => ['cc3_groupe_id' => $groupeId, 'cc3_controles' => array_keys($rg['controles'])],
+                ];
+                if ($existante) { modifierEvaluation((int)$existante['id'], $d); $eidCC3 = (int)$existante['id']; }
+                else            { $eidCC3 = creerEvaluation($d); }
+                setStagiairesEvaluation($eidCC3, array_keys($roster)); // réservée au groupe
+                $pdo->commit();
+            } catch (Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+            header("Location: gestion_impression.php?type=cc3_pratique&groupe_id=$groupeId&module_id=$moduleId&cc3_cree=$eidCC3");
+            exit;
+        } else {
+            $cc3Prep = $sel + ['existante' => findEvalCC3($pdo, $moduleId, $groupeId)];
+        }
+    }
+}
+if (isset($_GET['cc3_cree'])) {
+    $msg = "Évaluation CC3 enregistrée (5 questions par tranche de réussite, réservée aux stagiaires du groupe). "
+         . "Une fois passée par les stagiaires, cliquez sur « Générer CC3 » pour remplir la grille.";
+}
+
+// ── POST : Regrouper les contrôles → CC1/CC2 (aperçu puis validation) ─
+$regroupement = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['regrouper_preview']) || isset($_POST['regrouper_confirm']))) {
+    verifyCsrfToken();
+    if (!$groupeId || !$moduleId) { $erreur = "Sélectionnez un groupe et un module."; }
+    else {
+        $regroupement = calculerRegroupement($pdo, $moduleId, $groupeId, $roster);
+        if (!$regroupement['controles']) {
+            $erreur = "Aucun contrôle théorique passé par ce groupe pour ce module.";
+            $regroupement = null;
+        } elseif (isset($_POST['regrouper_confirm'])) {
+            $pdo->beginTransaction();
+            try {
+                $up = $pdo->prepare("INSERT INTO cc_pratique_notes (evaluation_id,stagiaire_id,p1q1,p1q2,p2q1,p2q2,p3q1,p3q2,p4,total,absent)
+                                     VALUES (?,?,?,?,?,?,?,?,?,?,0) ON DUPLICATE KEY UPDATE p1q1=VALUES(p1q1),p1q2=VALUES(p1q2),
+                                     p2q1=VALUES(p2q1),p2q2=VALUES(p2q2),p3q1=VALUES(p3q1),p3q2=VALUES(p3q2),p4=VALUES(p4),total=VALUES(total),absent=0");
+                $mark = $pdo->prepare("UPDATE evaluations SET meta_json = JSON_SET(COALESCE(meta_json, '{}'), '$.regroupe', true) WHERE id = ?");
+                $nb = 0;
+                foreach ([0 => 1, 1 => 2] as $p => $num) {   // CC1, CC2 → grilles du groupe (total réparti) ; CC3 traité à part
+                    if (!isset($regroupement['parties'][$p])) continue;
+                    $eid = getOrCreateEvalCC($pdo, $moduleId, $groupeId, $num);
+                    $mark->execute([$eid]);
+                    foreach ($regroupement['notes'] as $sid => $parts) {
+                        $cells = distribuer($parts[$p]);
+                        $up->execute(array_merge([$eid, $sid], array_map(fn($c) => $cells[$c], CC_CELLS), [$parts[$p]]));
+                        $nb++;
+                    }
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+            header("Location: gestion_impression.php?type=$type&groupe_id=$groupeId&module_id=$moduleId&regroupe=$nb");
+            exit;
+        }
+    }
+}
+if (isset($_GET['regroupe'])) $msg = (int)$_GET['regroupe'] . " note(s) injectée(s) dans CC1 et CC2 à partir du regroupement des contrôles.";
+
+// ── POST : Générer CCn ────────────────────────────────────────
+// CC1 ← moyenne de la partie 1, CC2 ← moyenne de la partie 2 du regroupement des contrôles ;
+// CC3 ← note de l'évaluation CC3 de synthèse (tirage par tranche de réussite).
+// Les notes sont pré-remplies dans la grille ; elles ne sont enregistrées qu'au clic sur « Sauvegarder ».
+$partieGen = $isPrat ? (int)($cfg['numero'] ?? 1) - 1 : null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     verifyCsrfToken();
-    if (!$isPrat) { $erreur = "Génération uniquement pour CC1/CC2."; }
+    if ($partieGen === null) { $erreur = "Génération uniquement pour CC1, CC2 et CC3."; }
     elseif (!$groupeId || !$moduleId) { $erreur = "Sélectionnez groupe et module."; }
+    elseif ($partieGen === 2) {
+        $ev3 = findEvalCC3($pdo, $moduleId, $groupeId);
+        $n3  = $ev3 ? notesEvalCC3($pdo, (int)$ev3['id'], $groupeId, $roster) : null;
+        if (!$ev3) {
+            $erreur = "Aucune évaluation CC3 pour ce groupe : cliquez d'abord sur « Préparer CC3 ».";
+        } elseif ($n3 === null) {
+            $erreur = "L'évaluation « {$ev3['nom']} » n'a encore été passée par aucun stagiaire du groupe"
+                    . ((int)$ev3['actif'] ? '.' : ' (elle est désactivée).');
+        } else {
+            $data = [];
+            foreach ($n3 as $sid => $note)
+                $data[$sid] = array_merge(distribuer($note), ['total' => $note, 'absent' => 0, 'stagiaire_id' => $sid]);
+            $genereRegroupement = true;
+            $msg = count($data) . " note(s) CC3 générée(s) depuis « {$ev3['nom']} » (absent = 0). Vérifiez puis cliquez sur « Sauvegarder ».";
+        }
+    }
     else {
-        $q = $pdo->prepare("SELECT s.stagiaire_id, s.score FROM sessions_eval s JOIN evaluations e ON e.id=s.evaluation_id WHERE s.groupe_id=? AND e.module_id=? AND " . CATEG_SQL['cc_theorique'] . " AND s.statut='termine' ORDER BY s.date_fin");
-        $q->execute([$groupeId, $moduleId]);
-        $cc3 = []; foreach ($q->fetchAll() as $r) $cc3[(int)$r['stagiaire_id']] = (float)$r['score'];
-        if (empty($cc3)) { $erreur = "Aucune note CC3 disponible pour ce groupe/module."; }
-        else {
-            $delta = ($cfg['numero'] === 1) ? -1 : 1; $data = [];
-            foreach ($cc3 as $sid => $s3) {
-                $note = snapNote($s3 + $delta);
-                $data[$sid] = array_merge(distribuer($note), ['total'=>$note,'absent'=>0,'stagiaire_id'=>$sid]);
+        $rg = calculerRegroupement($pdo, $moduleId, $groupeId, $roster);
+        $label = 'CC' . ($partieGen + 1);
+        if (!isset($rg['parties'][$partieGen])) {
+            $erreur = count($rg['controles']) . " contrôle(s) théorique(s) passé(s) par ce groupe : pas assez pour former la partie $label.";
+        } else {
+            $data = [];
+            foreach ($rg['notes'] as $sid => $parts) {
+                $note = $parts[$partieGen];
+                $data[$sid] = array_merge(distribuer($note), ['total' => $note, 'absent' => 0, 'stagiaire_id' => $sid]);
             }
-            $msg = count($data)." note(s) générée(s) depuis CC3 (non encore sauvegardées).";
+            $genereRegroupement = true;
+            $ctrl = implode(' + ', array_map(fn($id) => $rg['controles'][$id], $rg['parties'][$partieGen]));
+            $msg = count($data) . " note(s) $label générée(s) = moyenne de : $ctrl. Vérifiez puis cliquez sur « Sauvegarder ».";
         }
     }
 }
@@ -435,6 +655,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save'])) {
 
     if ($ok && $isPrat) {
         $eid = getOrCreateEvalCC($pdo, $moduleId, $groupeId, $cfg['numero'] ?? 1);
+        if (!empty($_POST['from_regroupement'])) // notes issues du regroupement : exclues de l'export Moyennes CC
+            $pdo->prepare("UPDATE evaluations SET meta_json = JSON_SET(COALESCE(meta_json, '{}'), '$.regroupe', true) WHERE id = ?")->execute([$eid]);
         $up  = $pdo->prepare("INSERT INTO cc_pratique_notes (evaluation_id,stagiaire_id,p1q1,p1q2,p2q1,p2q2,p3q1,p3q2,p4,total,absent) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE p1q1=VALUES(p1q1),p1q2=VALUES(p1q2),p2q1=VALUES(p2q1),p2q2=VALUES(p2q2),p3q1=VALUES(p3q1),p3q2=VALUES(p3q2),p4=VALUES(p4),total=VALUES(total),absent=VALUES(absent)");
         foreach ($notesIn as $sid => $cells) {
             $sid=$sid=(int)$sid; $vals=[]; $tot=0;
@@ -792,11 +1014,21 @@ window.addEventListener('load', function() {
                 <?php endif; ?>
                 <?php if ($groupeId > 0 && $moduleId > 0): ?>
                 <div class="col-auto ms-auto d-flex gap-2">
-                    <?php if ($isPrat): ?>
-                    <button form="genForm" type="submit" name="generate" value="1" class="btn btn-sm btn-outline-warning">
-                        <i class="bi bi-magic me-1"></i>Générer depuis CC3
-                        <span class="badge bg-warning text-dark ms-1"><?= $cfg['label']==='CC1 Pratique'?'CC3−1':'CC3+1' ?></span>
+                    <button form="genForm" type="submit" name="regrouper_preview" value="1" class="btn btn-sm btn-outline-primary"
+                            title="Regroupe les contrôles théoriques du groupe en 2 parties : la moyenne de chaque partie devient CC1, CC2">
+                        <i class="bi bi-diagram-3 me-1"></i>Regrouper → CC1/CC2
                     </button>
+                    <button form="genForm" type="submit" name="cc3_preview" value="1" class="btn btn-sm btn-outline-warning"
+                            title="Crée l'évaluation CC3 : <?= CC3_NB_QUESTIONS ?> questions de la banque du module, <?= CC3_PAR_TRANCHE ?> au hasard par tranche de réussite (≥ 80 %, 50–80 %, 20–50 %, < 20 %)">
+                        <i class="bi bi-stars me-1"></i>Préparer CC3
+                    </button>
+                    <?php if ($partieGen !== null): ?>
+                    <button form="genForm" type="submit" name="generate" value="1" class="btn btn-sm btn-outline-warning"
+                            title="<?= $partieGen === 2 ? "Note de l'évaluation CC3 (tirage par tranche de réussite) passée par le groupe" : 'Moyenne de la partie ' . ($partieGen + 1) . ' des contrôles théoriques du groupe (regroupés en 2 parties)' ?>">
+                        <i class="bi bi-magic me-1"></i><?= $partieGen === 2 ? 'Générer CC3' : 'Générer de moyenne CC' . ($partieGen + 1) ?>
+                    </button>
+                    <?php endif; ?>
+                    <?php if ($isPrat): ?>
                     <a href="?type=<?= $type ?>&groupe_id=<?= $groupeId ?>&module_id=<?= $moduleId ?>&model=1" class="btn btn-sm btn-outline-secondary" download>
                         <i class="bi bi-download me-1"></i>Modèle totaux
                     </a>
@@ -819,6 +1051,125 @@ window.addEventListener('load', function() {
             </form>
         </div>
     </div>
+
+    <?php if ($regroupement): $rp = $regroupement; ?>
+    <!-- ── Aperçu du regroupement CC1/CC2 ─────────────────── -->
+    <div class="card border-primary shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-primary text-white fw-semibold">
+            <i class="bi bi-diagram-3 me-2"></i>Regroupement des contrôles — <?= htmlspecialchars($groupeNom) ?> — <?= htmlspecialchars($moduleNom) ?>
+        </div>
+        <div class="card-body">
+            <p class="small mb-2">
+                <?= count($rp['controles']) ?> contrôle(s) théorique(s) passé(s) par le groupe (au moins <?= (int)(SEUIL_CONTROLE_PASSE * 100) ?> % des stagiaires ; un stagiaire sans note a 0).
+                Chaque partie = moyenne de ses contrôles, arrondie au demi-point.
+            </p>
+            <ul class="small mb-3">
+                <?php $dest = ['CC1 Pratique (total de la grille)', 'CC2 Pratique (total de la grille)'];
+                foreach ($rp['parties'] as $p => $ids): ?>
+                <li><strong>CC<?= $p + 1 ?></strong> → <?= $dest[$p] ?> : <?= htmlspecialchars(implode(' + ', array_map(fn($id) => $rp['controles'][$id], $ids))) ?></li>
+                <?php endforeach; ?>
+            </ul>
+            <div class="table-responsive" style="max-height:420px">
+            <table class="table table-sm table-bordered grille bg-white mb-3">
+                <thead class="table-light"><tr>
+                    <th class="name">NOM</th><th class="name">PRÉNOM</th>
+                    <?php $c = 1; foreach ($rp['parties'] as $p => $ids): foreach ($ids as $id): ?>
+                    <th title="<?= htmlspecialchars($rp['controles'][$id]) ?>">C<?= $c++ ?></th>
+                    <?php endforeach; ?><th class="table-primary">CC<?= $p + 1 ?></th><?php endforeach; ?>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($roster as $sid => $stg): ?>
+                <tr>
+                    <td class="name"><?= htmlspecialchars($stg['nom']) ?></td><td class="name"><?= htmlspecialchars($stg['prenom']) ?></td>
+                    <?php foreach ($rp['parties'] as $p => $ids): foreach ($ids as $id): ?>
+                    <td><?= fmtN($rp['detail'][$sid][$id]) ?></td>
+                    <?php endforeach; $v = $rp['notes'][$sid][$p]; ?>
+                    <td class="fw-bold <?= $v >= 10 ? 'text-success' : 'text-danger' ?>"><?= fmtN($v) ?></td>
+                    <?php endforeach; ?>
+                </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            </div>
+            <form method="POST" class="d-flex gap-2 align-items-center flex-wrap"
+                  onsubmit="return confirm('Remplacer les notes CC1 et CC2 Pratique de ce groupe par ces moyennes ?')">
+                <?= csrfField() ?>
+                <input type="hidden" name="type" value="<?= $type ?>">
+                <input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
+                <input type="hidden" name="module_id" value="<?= $moduleId ?>">
+                <button name="regrouper_confirm" value="1" class="btn btn-primary btn-sm"><i class="bi bi-check2-circle me-1"></i>Injecter dans CC1, CC2</button>
+                <a href="?type=<?= $type ?>&groupe_id=<?= $groupeId ?>&module_id=<?= $moduleId ?>" class="btn btn-outline-secondary btn-sm">Annuler</a>
+                <span class="small text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Les notes déjà saisies dans CC1 et CC2 Pratique de ce groupe seront remplacées. Le CC3 se prépare à part (« Préparer CC3 »).</span>
+            </form>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($cc3Prep): $c3 = $cc3Prep; $nbChoisies = count($c3['choisies']); ?>
+    <!-- ── Aperçu du CC3 (tirage par tranche de réussite) ─────────── -->
+    <div class="card border-warning shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-warning fw-semibold">
+            <i class="bi bi-stars me-2"></i>CC3 — tirage par tranche de réussite — <?= htmlspecialchars($groupeNom) ?> — <?= htmlspecialchars($moduleNom) ?>
+        </div>
+        <div class="card-body">
+            <p class="small mb-2">
+                <?= (int)$c3['nb_eligibles'] ?> question(s) de la banque du module ont un taux de réussite (minimum <?= CC3_MIN_REPONSES ?> réponses :
+                taux du groupe, sinon tous groupes confondus). <?= CC3_PAR_TRANCHE ?> tirées au hasard par tranche — <?= $nbChoisies ?> retenue(s).
+                Cliquez à nouveau sur « Préparer CC3 » pour un autre tirage.
+            </p>
+            <div class="d-flex flex-wrap gap-2 mb-2 small">
+                <?php foreach (CC3_TRANCHES as $tr => $t):
+                    $nbPris = count(array_filter($c3['choisies'], fn($qid) => $c3['stats'][$qid]['tranche'] === $tr)); ?>
+                <span class="badge <?= $c3['dispo'][$tr] < CC3_PAR_TRANCHE ? 'bg-warning text-dark' : 'bg-light text-dark border' ?>">
+                    <?= $t[2] ?> : <?= $nbPris ?> retenue(s) / <?= $c3['dispo'][$tr] ?> disponible(s)
+                </span>
+                <?php endforeach; ?>
+            </div>
+            <?php if (min($c3['dispo']) < CC3_PAR_TRANCHE): ?>
+            <div class="alert alert-warning small py-2">
+                <i class="bi bi-exclamation-triangle me-1"></i>Une ou plusieurs tranches ont moins de <?= CC3_PAR_TRANCHE ?> questions :
+                elles sont complétées par la tranche voisine la plus proche<?= $nbChoisies < CC3_NB_QUESTIONS ? ' (banque insuffisante : ' . $nbChoisies . ' questions seulement)' : '' ?>.
+            </div>
+            <?php endif; ?>
+            <?php if ($c3['existante']): ?>
+            <div class="alert alert-info small py-2">
+                <i class="bi bi-info-circle me-1"></i>Une évaluation CC3 existe déjà pour ce groupe :
+                <a href="evaluations.php?action=edit&id=<?= (int)$c3['existante']['id'] ?>"><?= htmlspecialchars($c3['existante']['nom']) ?></a>.
+                Ses questions seront remplacées (les sessions déjà passées ne changent pas).
+            </div>
+            <?php endif; ?>
+            <div class="table-responsive" style="max-height:420px">
+            <table class="table table-sm table-bordered bg-white mb-3 small">
+                <thead class="table-light"><tr><th>#</th><th>Question</th><th>Tranche</th><th>Taux de</th><th>Réussite</th></tr></thead>
+                <tbody>
+                <?php foreach ($c3['choisies'] as $i => $qid): $s = $c3['stats'][$qid];
+                      $coul = ['text-success', 'text-primary', 'text-warning', 'text-danger'][$s['tranche']] ?? ''; ?>
+                <tr>
+                    <td><?= $i + 1 ?></td>
+                    <td><?= htmlspecialchars(mb_strimwidth(strip_tags($s['texte']), 0, 140, '…', 'UTF-8')) ?></td>
+                    <td class="text-center text-nowrap"><?= CC3_TRANCHES[$s['tranche']][2] ?></td>
+                    <td class="text-center small"><?= $s['source'] === 'groupe' ? 'Groupe' : 'Tous groupes' ?></td>
+                    <td class="text-center fw-bold <?= $coul ?>"><?= round($s['taux'] * 100) ?> % <span class="fw-normal text-muted">(<?= $s['ok'] ?>/<?= $s['n'] ?>)</span></td>
+                </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            </div>
+            <form method="POST" class="d-flex gap-3 align-items-center flex-wrap">
+                <?= csrfField() ?>
+                <input type="hidden" name="type" value="<?= $type ?>">
+                <input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
+                <input type="hidden" name="module_id" value="<?= $moduleId ?>">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" name="cc3_actif" value="1" id="cc3Actif" checked>
+                    <label class="form-check-label small" for="cc3Actif">Activer tout de suite (visible par les stagiaires du groupe)</label>
+                </div>
+                <button name="cc3_confirm" value="1" class="btn btn-warning btn-sm"><i class="bi bi-check2-circle me-1"></i><?= $c3['existante'] ? 'Mettre à jour' : 'Créer' ?> l'évaluation CC3</button>
+                <a href="?type=<?= $type ?>&groupe_id=<?= $groupeId ?>&module_id=<?= $moduleId ?>" class="btn btn-outline-secondary btn-sm">Annuler</a>
+            </form>
+        </div>
+    </div>
+    <?php endif; ?>
 
     <!-- Modal import Excel des totaux CC1/CC2 -->
     <?php if ($isPrat && $groupeId > 0 && $moduleId > 0): ?>
@@ -991,6 +1342,7 @@ window.addEventListener('load', function() {
         <?php else: ?>
         <form method="POST" id="saveForm">
             <?= csrfField() ?>
+            <?php if (!empty($genereRegroupement)): ?><input type="hidden" name="from_regroupement" value="1"><?php endif; ?>
             <input type="hidden" name="type"      value="<?= $type ?>">
             <input type="hidden" name="groupe_id" value="<?= $groupeId ?>">
             <input type="hidden" name="module_id" value="<?= $moduleId ?>"><input type="hidden" name="evaluation_id" value="<?= $evalChoisie ?>">
