@@ -8,7 +8,7 @@ $pin = preg_match('/^\d{6}$/', (string)($_GET['pin'] ?? '')) ? $_GET['pin'] : ''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quiz en direct</title>
-    <link href="assets/css/live.css?v=3" rel="stylesheet">
+    <link href="assets/css/live.css?v=6" rel="stylesheet">
 </head>
 <body>
 <main>
@@ -25,7 +25,7 @@ $pin = preg_match('/^\d{6}$/', (string)($_GET['pin'] ?? '')) ? $_GET['pin'] : ''
     <div id="scene"></div>
 </main>
 <script src="assets/js/live-commun.js"></script>
-<script src="assets/js/live-fx.js?v=1"></script>
+<script src="assets/js/live-fx.js?v=3"></script>
 <script>
 const scene = document.getElementById('scene'), entree = document.getElementById('entree');
 const PIN_URL = <?= json_encode($pin) ?>;

@@ -32,7 +32,7 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Partie en direct — PIN <?= $pin ?></title>
-    <link href="../assets/css/live.css?v=3" rel="stylesheet">
+    <link href="../assets/css/live.css?v=6" rel="stylesheet">
 </head>
 <body>
 <main>
@@ -51,7 +51,7 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
 </main>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="../assets/js/live-commun.js"></script>
-<script src="../assets/js/live-fx.js?v=1"></script>
+<script src="../assets/js/live-fx.js?v=3"></script>
 <script>
 const PIN = <?= json_encode($pin) ?>, CSRF = <?= json_encode(csrfToken()) ?>;
 const scene = document.getElementById('scene'), btn = document.getElementById('suivant'), select = document.getElementById('adresse');
@@ -73,15 +73,31 @@ function qr() {
     const q = qrcode(0, 'M');
     q.addData(select.value + '?pin=' + PIN);
     q.make();
-    return '<div style="display:inline-block;background:#fff;padding:12px;border-radius:12px">' + q.createSvgTag(5, 0) + '</div>';
+    return '<div class="qr">' + q.createSvgTag({ cellSize: 5, margin: 0, scalable: true }) + '</div>';
 }
 
 const rangs = (l, debut = 0) => '<ol class="rangs">' + l.map((j, i) =>
     `<li style="--i:${i}"><span>${['🥇', '🥈', '🥉'][i + debut] || (i + debut + 1) + '.'}</span><span>${esc(j.nom)}</span><span data-compte="${j.score}">${j.score}</span></li>`).join('') + '</ol>';
 
-/* Les trois premiers : 2e à gauche, 1er au centre, 3e à droite. */
-const podium = l => '<div class="podium">' + [1, 0, 2].filter(i => l[i]).map(i =>
-    `<div class="marche p${i + 1}"><p>${esc(l[i].nom)}<br><span data-compte="${l[i].score}">${l[i].score}</span> pts</p><div>${['🥇', '🥈', '🥉'][i]}</div></div>`).join('') + '</div>';
+/* Podium : 2e à gauche, 1er au centre, 3e à droite ; révélés dans l'ordre 3e, 2e, 1er. */
+const REVELATION = [4600, 2500, 800];          // ms : apparition du 1er, du 2e, du 3e
+const podium = l => '<div class="podium">' + [1, 0, 2].map(i => {
+    const j = l[i], d = REVELATION[i];
+    return `<div class="marche p${i + 1}${j ? '' : ' vide'}" style="--d:${d}ms">`
+        + (j ? `<div class="champion">${i ? '' : '<div class="couronne">👑</div>'}<div class="medaille">${['🥇', '🥈', '🥉'][i]}</div>`
+            + `<div class="nom">${esc(j.nom)}</div><div class="points"><span data-compte="${j.score}" data-delai="${d}">${j.score}</span> pts</div></div>` : '')
+        + `<div class="bloc">${i + 1}</div></div>`;
+}).join('') + '</div>';
+
+/* Sons et confettis calés sur la révélation du podium. */
+function ceremonie(nb) {
+    const a = (ms, f) => setTimeout(f, ms);
+    if (nb > 2) a(REVELATION[2], () => FX.son('marche'));
+    if (nb > 1) a(REVELATION[1], () => FX.son('marche'));
+    a(REVELATION[0] - 1400, () => FX.son('roulement'));
+    a(REVELATION[0], () => { FX.son('fanfare'); FX.confettis(300, 6000); });
+    a(REVELATION[0] + 2500, () => FX.confettis(200, 5000));
+}
 
 /* Sons et animations à l'arrivée sur un nouvel écran (pas à chaque rafraîchissement). */
 function mettreEnScene(e) {
@@ -98,9 +114,8 @@ function mettreEnScene(e) {
     if (e.phase === 'resultat') FX.son('gong');
     else if (e.phase === 'classement') { FX.son('classement'); FX.compter(scene); }
     else if (e.phase === 'fin') {
-        FX.son('fanfare');
         FX.compter(scene);
-        if (e.notee) setTimeout(() => FX.confettis(250, 5000), 1400);
+        if (e.notee) ceremonie(e.classement.length); else FX.son('fanfare');
     }
 }
 

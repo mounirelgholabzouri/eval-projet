@@ -85,6 +85,8 @@ const FX = (() => {
         juste:    () => suite([72, 76, 79, 84], .09, .25, 'square', .1),
         faux:     () => { note(220, ctx.currentTime, .5, 'sawtooth', .12, sortie, 70); },
         classement: () => suite([60, 64, 67, 72, 76, 79], .08, .2, 'triangle', .2),
+        marche:   () => suite([55, 62, 67], .1, .4, 'triangle', .25),
+        roulement: () => { for (let i = 0; i < 28; i++) note(110 + Math.random() * 40, ctx.currentTime + i * .05, .07, 'triangle', .08 + i * .008); },
         fanfare:  () => {
             suite([67, 67, 67, 72, 0, 70, 72, 76], .16, .28, 'square', .09);
             [60, 64, 67, 72].forEach(n => note(hz(n), ctx.currentTime + 1.35, 1.6, 'triangle', .14));
@@ -118,10 +120,8 @@ const FX = (() => {
     }
 
     // ── Animations ───────────────────────────────────────────
-    const calme = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function confettis(quantite = 150, duree = 3500) {
-        if (calme) return;
         const c = document.createElement('canvas');
         c.className = 'confettis';
         c.width = innerWidth;
@@ -156,14 +156,14 @@ const FX = (() => {
 
     /* Fait défiler les nombres des éléments [data-compte]. */
     function compter(racine) {
-        if (calme) return;
         racine.querySelectorAll('[data-compte]').forEach(el => {
             const cible = Number(el.dataset.compte);
             let debut = null;
+            const delai = Number(el.dataset.delai || 0);
             el.textContent = 0;
             requestAnimationFrame(function image(t) {
-                debut ??= t;
-                const p = Math.min(1, (t - debut) / 900);
+                debut ??= t + delai;
+                const p = Math.max(0, Math.min(1, (t - debut) / 900));
                 el.textContent = Math.round(cible * p);
                 if (p < 1 && el.isConnected) requestAnimationFrame(image);
             });

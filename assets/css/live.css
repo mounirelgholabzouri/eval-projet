@@ -61,16 +61,35 @@ body { background-size: 250% 250%; animation: fond 18s ease infinite alternate; 
 .decompte { font-size: clamp(5rem, 25vw, 12rem); font-weight: 800; line-height: 1.2; min-height: 1.2em; }
 .decompte span { display: inline-block; animation: pop .5s both; }
 /* Podium */
-.podium { display: flex; gap: 10px; align-items: flex-end; justify-content: center; max-width: 620px; margin: 20px auto; }
-.marche { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
-.marche > div { background: #fff; color: #1f2937; border-radius: 10px 10px 0 0; padding-top: 10px; font-size: 2.5rem; }
-.marche.p1 > div { height: 170px; background: #fde047; }
-.marche.p2 > div { height: 125px; }
-.marche.p3 > div { height: 90px; background: #fdba74; }
-.anime .marche { animation: monte .7s both; }
-.anime .marche.p3 { animation-delay: .2s; }
-.anime .marche.p2 { animation-delay: .8s; }
-.anime .marche.p1 { animation-delay: 1.4s; }
-@media (prefers-reduced-motion: reduce) { *, .anime * { animation: none !important; } }
+.podium { display: flex; gap: 1.2vw; align-items: flex-end; justify-content: center; min-height: 68vh; margin: 16px 0 32px; }
+.marche { flex: 1; min-width: 0; max-width: 360px; display: flex; flex-direction: column; justify-content: flex-end; overflow-wrap: anywhere; }
+.champion { position: relative; margin-bottom: 8px; line-height: 1.2; }
+.medaille { font-size: clamp(3rem, 9vh, 6rem); }
+.couronne { font-size: clamp(2.5rem, 8vh, 5rem); }
+.nom { font-size: clamp(1.3rem, 3.4vw, 3rem); font-weight: 800; text-shadow: 0 3px 8px rgba(0,0,0,.35); }
+.points { font-size: clamp(1rem, 2.2vw, 1.8rem); font-weight: 600; }
+.bloc { display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 16px 16px 0 0;
+        font-size: clamp(3rem, 12vh, 8rem); font-weight: 900; color: rgba(0,0,0,.45); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.p1 .bloc { height: 34vh; background: linear-gradient(#fef08a, #f59e0b); }
+.p2 .bloc { height: 24vh; background: linear-gradient(#f8fafc, #94a3b8); }
+.p3 .bloc { height: 16vh; background: linear-gradient(#fed7aa, #c2650c); }
+.marche.vide .bloc { opacity: .45; }
+.p1 .nom { color: #fde047; }
+.anime .bloc { animation: leve .7s cubic-bezier(.2, 1.4, .4, 1) calc(var(--d) - 500ms) both; }
+.anime .champion { animation: tombe .8s cubic-bezier(.2, 1.5, .4, 1) var(--d) both; }
+.anime .p1 .bloc { animation: leve .7s cubic-bezier(.2, 1.4, .4, 1) calc(var(--d) - 500ms) both, brille 1.4s ease-in-out var(--d) infinite; }
+.anime .couronne { animation: balance 1.6s ease-in-out infinite alternate; }
+/* Rayons de lumière derrière le vainqueur */
+.p1 .champion::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 40%; width: 56vh; height: 56vh; margin: -28vh 0 0 -28vh; border-radius: 50%;
+    background: repeating-conic-gradient(rgba(253,224,71,.28) 0 10deg, transparent 10deg 24deg);
+    -webkit-mask: radial-gradient(#000 20%, transparent 68%); mask: radial-gradient(#000 20%, transparent 68%); }
+.anime .p1 .champion::before { animation: tourne 12s linear infinite; }
+@keyframes leve { from { height: 0; } }
+@keyframes tombe { from { opacity: 0; transform: translateY(-120px) scale(.3); } }
+@keyframes brille { 50% { box-shadow: 0 0 60px 14px rgba(253,224,71,.85); } }
+@keyframes balance { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+@keyframes tourne { to { transform: rotate(360deg); } }
 .barre > i.c0 { background: #dc2626; } .barre > i.c1 { background: #2563eb; } .barre > i.c2 { background: #d97706; }
 .barre > i.c3 { background: #16a34a; } .barre > i.c4 { background: #db2777; } .barre > i.c5 { background: #0d9488; }
+.qr { width: min(50vh, 90vw); margin: 16px auto; padding: 16px; background: #fff; border-radius: 16px; }
+.qr svg { display: block; width: 100%; height: auto; }
