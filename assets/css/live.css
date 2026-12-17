@@ -31,3 +31,46 @@ button:disabled { cursor: default; }
 .outils { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 20px 0; }
 a { color: inherit; }
 @media (max-width: 480px) { .choix { grid-template-columns: 1fr; } .choix > * { min-height: 64px; } }
+
+/* ── Animations (la classe .anime n'est posée qu'à l'arrivée sur un nouvel écran) ── */
+body { background-size: 250% 250%; animation: fond 18s ease infinite alternate; }
+@keyframes fond { from { background-position: 0 0; } to { background-position: 100% 100%; } }
+.son { position: fixed; top: 10px; right: 10px; z-index: 20; padding: 8px 14px; }
+.confettis { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+@keyframes pop { from { opacity: 0; transform: scale(.4); } 70% { transform: scale(1.08); } to { opacity: 1; transform: scale(1); } }
+@keyframes monte { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+@keyframes glisse { from { opacity: 0; transform: translateX(-60px); } to { opacity: 1; transform: none; } }
+@keyframes pousse { from { width: 0; } }
+@keyframes secoue { 20%, 60% { transform: translateX(-12px); } 40%, 80% { transform: translateX(12px); } }
+@keyframes bat { 50% { transform: scale(1.06); } }
+.anime h1 { animation: pop .45s both; }
+.anime .choix > * { animation: monte .4s both; }
+.anime .choix > :nth-child(2) { animation-delay: .08s; }
+.anime .choix > :nth-child(3) { animation-delay: .16s; }
+.anime .choix > :nth-child(4) { animation-delay: .24s; }
+.anime .choix > :nth-child(5) { animation-delay: .32s; }
+.anime .choix > :nth-child(6) { animation-delay: .4s; }
+.anime .barre.vote > i { animation: pousse 1s ease-out both; }
+.anime .gros { animation: pop .6s both; }
+.anime .gros.rate { animation: secoue .6s both; }
+.anime .rangs li { animation: glisse .45s both; animation-delay: calc(var(--i, 0) * .12s); }
+.choix button { transition: transform .1s; }
+.choix button:active { transform: scale(.95); }
+.pin { display: inline-block; animation: bat 2s ease-in-out infinite; }
+.joueurs .nouveau { animation: pop .5s both; }
+.decompte { font-size: clamp(5rem, 25vw, 12rem); font-weight: 800; line-height: 1.2; min-height: 1.2em; }
+.decompte span { display: inline-block; animation: pop .5s both; }
+/* Podium */
+.podium { display: flex; gap: 10px; align-items: flex-end; justify-content: center; max-width: 620px; margin: 20px auto; }
+.marche { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.marche > div { background: #fff; color: #1f2937; border-radius: 10px 10px 0 0; padding-top: 10px; font-size: 2.5rem; }
+.marche.p1 > div { height: 170px; background: #fde047; }
+.marche.p2 > div { height: 125px; }
+.marche.p3 > div { height: 90px; background: #fdba74; }
+.anime .marche { animation: monte .7s both; }
+.anime .marche.p3 { animation-delay: .2s; }
+.anime .marche.p2 { animation-delay: .8s; }
+.anime .marche.p1 { animation-delay: 1.4s; }
+@media (prefers-reduced-motion: reduce) { *, .anime * { animation: none !important; } }
+.barre > i.c0 { background: #dc2626; } .barre > i.c1 { background: #2563eb; } .barre > i.c2 { background: #d97706; }
+.barre > i.c3 { background: #16a34a; } .barre > i.c4 { background: #db2777; } .barre > i.c5 { background: #0d9488; }

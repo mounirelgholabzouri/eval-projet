@@ -32,7 +32,7 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Partie en direct — PIN <?= $pin ?></title>
-    <link href="../assets/css/live.css" rel="stylesheet">
+    <link href="../assets/css/live.css?v=3" rel="stylesheet">
 </head>
 <body>
 <main>
@@ -51,10 +51,12 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
 </main>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="../assets/js/live-commun.js"></script>
+<script src="../assets/js/live-fx.js?v=1"></script>
 <script>
 const PIN = <?= json_encode($pin) ?>, CSRF = <?= json_encode(csrfToken()) ?>;
 const scene = document.getElementById('scene'), btn = document.getElementById('suivant'), select = document.getElementById('adresse');
-let etat = null, signature = '';
+let etat = null, signature = '', ecran = '', connus = null, nbReponses = 0;
+FX.surveillerChrono({ avecMusique: true });
 
 select.value = [...select.options].map(o => o.value).includes(localStorage.getItem('live-adresse'))
     ? localStorage.getItem('live-adresse') : select.options[0].value;
@@ -74,8 +76,33 @@ function qr() {
     return '<div style="display:inline-block;background:#fff;padding:12px;border-radius:12px">' + q.createSvgTag(5, 0) + '</div>';
 }
 
-const rangs = l => '<ol class="rangs">' + l.map((j, i) =>
-    `<li><span>${['🥇', '🥈', '🥉'][i] || (i + 1) + '.'}</span><span>${esc(j.nom)}</span><span>${j.score}</span></li>`).join('') + '</ol>';
+const rangs = (l, debut = 0) => '<ol class="rangs">' + l.map((j, i) =>
+    `<li style="--i:${i}"><span>${['🥇', '🥈', '🥉'][i + debut] || (i + debut + 1) + '.'}</span><span>${esc(j.nom)}</span><span data-compte="${j.score}">${j.score}</span></li>`).join('') + '</ol>';
+
+/* Les trois premiers : 2e à gauche, 1er au centre, 3e à droite. */
+const podium = l => '<div class="podium">' + [1, 0, 2].filter(i => l[i]).map(i =>
+    `<div class="marche p${i + 1}"><p>${esc(l[i].nom)}<br><span data-compte="${l[i].score}">${l[i].score}</span> pts</p><div>${['🥇', '🥈', '🥉'][i]}</div></div>`).join('') + '</div>';
+
+/* Sons et animations à l'arrivée sur un nouvel écran (pas à chaque rafraîchissement). */
+function mettreEnScene(e) {
+    const cle = e.phase + ':' + e.q + (e.phase === 'question' ? ':' + (e.attente > 0) : '');
+    const nouveau = cle !== ecran;
+    ecran = cle;
+    scene.classList.toggle('anime', nouveau);
+    if (e.phase === 'question') {
+        if (e.nb_reponses > nbReponses) FX.son('reponse');
+        nbReponses = e.nb_reponses;
+    } else nbReponses = 0;
+    if (!nouveau) return;
+    FX.musique(e.phase === 'salon' ? 'salon' : (e.phase === 'question' && e.attente <= 0 ? 'question' : null));
+    if (e.phase === 'resultat') FX.son('gong');
+    else if (e.phase === 'classement') { FX.son('classement'); FX.compter(scene); }
+    else if (e.phase === 'fin') {
+        FX.son('fanfare');
+        FX.compter(scene);
+        if (e.notee) setTimeout(() => FX.confettis(250, 5000), 1400);
+    }
+}
 
 function afficher(e) {
     if (!e) return;
@@ -88,38 +115,42 @@ function afficher(e) {
     let h = '', libelle = '';
 
     if (e.phase === 'salon') {
+        const arrives = e.joueurs.filter(n => connus && !connus.has(n));
+        if (arrives.length) FX.son('arrivee');
+        connus = new Set(e.joueurs);
         h = `<h1>${esc(e.titre)}</h1><p>Code PIN</p><div class="pin">${PIN}</div>${qr()}`
             + `<h1>${e.nb_joueurs} participant(s)</h1><div class="joueurs">`
-            + e.joueurs.map(n => `<button class="btn-clair" data-nom="${esc(n)}" title="Exclure">${esc(n)}</button>`).join('') + '</div>';
+            + e.joueurs.map(n => `<button class="btn-clair${arrives.includes(n) ? ' nouveau' : ''}" data-nom="${esc(n)}" title="Exclure">${esc(n)}</button>`).join('') + '</div>';
         if (e.nb_joueurs) libelle = 'Démarrer';
     } else if (e.phase === 'question') {
         h = `<p>Question ${q.numero + 1} / ${q.total}${q.type === 'sondage' ? ' — Sondage' : ''}${q.multiple ? ' — plusieurs réponses' : ''}</p>`
             + `<h1>${esc(q.texte)}</h1><div class="barre"><i id="temps"></i></div>`
-            + (e.attente > 0 ? '<h1>Préparez-vous…</h1>'
+            + (e.attente > 0 ? '<h1>Préparez-vous…</h1><div class="decompte" id="decompte"></div>'
                 : `<p><strong id="secondes"></strong> s · ${e.nb_reponses} / ${e.nb_joueurs} réponse(s)</p>${grilleChoix(q)}`);
         if (e.attente <= 0) libelle = 'Terminer la question';
     } else if (e.phase === 'resultat') {
         const max = Math.max(1, ...q.votes);
         h = `<h1>${esc(q.texte)}</h1>` + grilleChoix(q, { resultats: true })
-            + q.votes.map((v, i) => `<div class="barre" title="${esc(q.choix[i])}"><i class="c${i}" style="width:${100 * v / max}%"></i></div>`).join('');
+            + q.votes.map((v, i) => `<div class="barre vote" title="${esc(q.choix[i])}"><i class="c${i}" style="width:${100 * v / max}%"></i></div>`).join('');
         libelle = q.type === 'quiz' && q.numero + 1 < q.total ? 'Classement' : (q.numero + 1 < q.total ? 'Question suivante' : 'Terminer');
     } else if (e.phase === 'classement') {
         h = '<h1>Classement</h1>' + rangs(e.classement);
         libelle = 'Question suivante';
     } else {
-        h = `<h1>${esc(e.titre)} — terminé</h1>` + (e.notee ? '<h1>Podium</h1>' + rangs(e.classement) : '<p>Merci de votre participation !</p>');
+        h = `<h1>${esc(e.titre)} — terminé</h1>` + (e.notee ? '<h1>Podium</h1>' + podium(e.classement) + rangs(e.classement.slice(3), 3) : '<p>Merci de votre participation !</p>');
         h += '<h1>Bilan des réponses</h1>' + e.bilan.map(b => `<h1>${b.numero + 1}. ${esc(b.texte)}</h1>` + grilleChoix(b, { resultats: true })).join('');
     }
 
     scene.innerHTML = h;
     btn.hidden = !libelle;
     btn.textContent = libelle;
+    mettreEnScene(e);
 }
 
 async function rafraichir(action, extra) {
     try {
         const e = await appeler(action || 'etat', extra);
-        if (e.erreur) { scene.innerHTML = `<h1>${esc(e.erreur)}</h1>`; btn.hidden = true; return false; }
+        if (e.erreur) { FX.musique(null); scene.innerHTML = `<h1>${esc(e.erreur)}</h1>`; btn.hidden = true; return false; }
         etat = e;
         afficher(e);
     } catch (err) { /* réseau : on réessaie au tour suivant */ }

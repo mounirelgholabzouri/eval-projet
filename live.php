@@ -8,7 +8,7 @@ $pin = preg_match('/^\d{6}$/', (string)($_GET['pin'] ?? '')) ? $_GET['pin'] : ''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quiz en direct</title>
-    <link href="assets/css/live.css" rel="stylesheet">
+    <link href="assets/css/live.css?v=3" rel="stylesheet">
 </head>
 <body>
 <main>
@@ -25,10 +25,12 @@ $pin = preg_match('/^\d{6}$/', (string)($_GET['pin'] ?? '')) ? $_GET['pin'] : ''
     <div id="scene"></div>
 </main>
 <script src="assets/js/live-commun.js"></script>
+<script src="assets/js/live-fx.js?v=1"></script>
 <script>
 const scene = document.getElementById('scene'), entree = document.getElementById('entree');
 const PIN_URL = <?= json_encode($pin) ?>;
-let moi = null, etat = null, signature = '', selection = [], minuteur = null;
+let moi = null, etat = null, signature = '', ecran = '', selection = [], minuteur = null;
+FX.surveillerChrono();
 
 try { moi = JSON.parse(localStorage.getItem('live-moi')); } catch (e) {}
 if (moi && PIN_URL && moi.pin !== PIN_URL) moi = null;       // nouveau code : nouvelle partie
@@ -45,6 +47,8 @@ function accueil(message = '') {
     moi = null;
     signature = '';
     scene.innerHTML = '';
+    ecran = '';
+    reglerChrono({ phase: 'salon' });
     entree.hidden = false;
     document.getElementById('erreur').textContent = message;
 }
@@ -63,7 +67,7 @@ function afficher(e) {
         h += '<div class="gros">✓</div><h1>Vous êtes inscrit !</h1><p>Attendez que le formateur démarre.</p>';
     } else if (e.phase === 'question') {
         h += `<p>Question ${q.numero + 1} / ${q.total}</p><h1>${esc(q.texte)}</h1><div class="barre"><i id="temps"></i></div>`;
-        if (e.attente > 0) h += '<h1>Préparez-vous…</h1>';
+        if (e.attente > 0) h += '<h1>Préparez-vous…</h1><div class="decompte" id="decompte"></div>';
         else if (e.repondu) h += '<div class="gros">⏳</div><h1>Réponse envoyée</h1>';
         else {
             h += (q.multiple ? '<p>Plusieurs réponses possibles</p>' : '') + grilleChoix(q, { cliquable: true, choisis: selection });
@@ -72,7 +76,7 @@ function afficher(e) {
     } else if (e.phase === 'resultat') {
         if (q.type === 'sondage') h += `<h1>${esc(q.texte)}</h1>`;
         else h += m.ok ? `<div class="gros">✅</div><h1>Bonne réponse ! +${m.gain}</h1>`
-            : `<div class="gros">❌</div><h1>${m.mes_choix.length ? 'Mauvaise réponse' : 'Temps écoulé'}</h1>`;
+            : `<div class="gros rate">❌</div><h1>${m.mes_choix.length ? 'Mauvaise réponse' : 'Temps écoulé'}</h1>`;
         h += grilleChoix(q, { resultats: true, choisis: m.mes_choix });
         if (e.notee) h += `<p>Vous êtes ${m.rang}<sup>e</sup></p>`;
     } else if (e.phase === 'classement') {
@@ -83,6 +87,25 @@ function afficher(e) {
             + '<p><button class="btn" id="quitter">Quitter</button></p>';
     }
     scene.innerHTML = h;
+    mettreEnScene(e);
+}
+
+/* Sons, vibrations et animations à l'arrivée sur un nouvel écran. */
+function mettreEnScene(e) {
+    const cle = e.phase + ':' + (e.question ? e.question.numero : '') + (e.phase === 'question' ? ':' + (e.attente > 0) + e.repondu : '');
+    const nouveau = cle !== ecran;
+    ecran = cle;
+    scene.classList.toggle('anime', nouveau);
+    if (!nouveau) return;
+    const m = e.moi;
+    if (e.phase === 'resultat' && e.question.type !== 'sondage') {
+        FX.son(m.ok ? 'juste' : 'faux');
+        FX.vibrer(m.ok ? [80, 60, 80] : 300);
+        if (m.ok) FX.confettis(90, 2200);
+    } else if (e.phase === 'fin') {
+        FX.son('fanfare');
+        if (e.notee && m.rang <= 3) FX.confettis(200, 4500);
+    }
 }
 
 async function rafraichir(extra = {}) {
@@ -105,6 +128,8 @@ scene.addEventListener('click', ev => {
     const b = ev.target.closest('button[data-i]');
     if (!b) return;
     const i = Number(b.dataset.i);
+    FX.son('reponse');
+    FX.vibrer(30);
     if (!etat.question.multiple) {
         scene.querySelectorAll('button[data-i]').forEach(x => x.disabled = true);
         return repondre([i]);
