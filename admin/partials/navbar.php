@@ -14,6 +14,7 @@ $navItems = [
     ['file' => 'index.php',          'icon' => 'bi-speedometer2',     'label' => 'Dashboard'],
     ['file' => 'modules.php',        'icon' => 'bi-journal-text',      'label' => 'Modules'],
     ['file' => 'evaluations.php',    'icon' => 'bi-clipboard-check',   'label' => 'Évaluations CC/EFM'],
+    ['file' => 'live.php',           'icon' => 'bi-broadcast',         'label' => 'Quiz en direct (PIN)'],
     ['file' => 'gestion_questions.php', 'icon' => 'bi-question-circle', 'label' => 'Questions'],
     ['file' => 'groupes_emploi.php',  'icon' => 'bi-people',            'label' => 'Groupes'],
     ['file' => 'stagiaires.php',     'icon' => 'bi-person-lines-fill', 'label' => 'Stagiaires'],

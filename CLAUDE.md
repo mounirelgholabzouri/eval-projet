@@ -119,6 +119,14 @@ Admin : `require_once admin_auth.php` gère session_name + session_start automat
 | Impressions | `print_blank.php?evaluation_id=X` (sujet CC), `print_efm.php?evaluation_id=X` (sujet EFM), `print_exams.php?module_id=X[&evaluation_id=Y]` (copies) |
 | CLI | `db/publier_test.php fichier.json [--dry-run]` — clés `module` (commençant par le code), `sujet`, optionnelles `code_module`, `filiere`, `type_evaluation`, `numero_cc` |
 
+## Quiz en direct (code PIN, style Kahoot)
+
+- `admin/live.php` (composer / lancer) · `admin/live_jeu.php` + `admin/api_live_jeu.php` (écran projeté) · `live.php` + `api/live.php` (participant : PIN + pseudo, sans compte ni session) · moteur `includes/live.php` · migration `db/migrations/live_quiz.php`
+- Questions notées : **choisies dans la banque** (qcm, vrai_faux, multiple ; 2 à 6 choix) et relues au lancement ; sondages saisis à la main
+- **Participants et réponses jamais en base** : partie = fichier JSON dans le dossier temporaire du serveur, effacé à la fermeture (ou après 12 h)
+- Points : 1000 (immédiat) à 500 (dernière seconde) si réponse exacte ; sondage sans points
+- Téléphones : même réseau que le poste, via son adresse IP (pas `eval-projet.test`)
+
 ## Invariants métier
 
 - Suppression stagiaire : cascade manuelle `reponses_stagiaires → sessions_eval → stagiaire` via `supprimerStagiaire()` — FK `sessions_eval.stagiaire_id` en **RESTRICT** (refuse un stagiaire qui a encore des sessions) ; `cc_pratique_notes` part en CASCADE

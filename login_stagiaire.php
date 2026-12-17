@@ -94,6 +94,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <div class="text-center mt-3">
+                <a href="live.php" class="btn btn-light fw-semibold mb-2">
+                    <i class="bi bi-broadcast me-1"></i>J'ai un code PIN (quiz en direct)
+                </a><br>
                 <a href="admin/login.php" class="text-white-50 small text-decoration-none">
                     <i class="bi bi-shield-lock me-1"></i>Espace formateur
                 </a>
