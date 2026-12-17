@@ -32,7 +32,7 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Partie en direct — PIN <?= $pin ?></title>
-    <link href="../assets/css/live.css?v=6" rel="stylesheet">
+    <link href="../assets/css/live.css?v=7" rel="stylesheet">
 </head>
 <body>
 <main>
@@ -55,7 +55,7 @@ $adresses = array_map(fn($h) => "$schema://$h$suffixe$chemin", $hotes);
 <script>
 const PIN = <?= json_encode($pin) ?>, CSRF = <?= json_encode(csrfToken()) ?>;
 const scene = document.getElementById('scene'), btn = document.getElementById('suivant'), select = document.getElementById('adresse');
-let etat = null, signature = '', ecran = '', connus = null, nbReponses = 0;
+let etat = null, signature = '', ecran = '', connus = null, nbReponses = 0, vueBilan = false;   // fin de partie : podium ou bilan
 FX.surveillerChrono({ avecMusique: true });
 
 select.value = [...select.options].map(o => o.value).includes(localStorage.getItem('live-adresse'))
@@ -121,7 +121,7 @@ function mettreEnScene(e) {
 
 function afficher(e) {
     if (!e) return;
-    const s = JSON.stringify([e.phase, e.q, e.joueurs, e.phase === 'question' ? [e.attente > 0, e.nb_reponses] : 0]);
+    const s = JSON.stringify([e.phase, e.q, e.joueurs, e.phase === 'question' ? [e.attente > 0, e.nb_reponses] : 0, vueBilan]);
     if (s === signature) return;
     signature = s;
     reglerChrono(e);
@@ -151,9 +151,13 @@ function afficher(e) {
     } else if (e.phase === 'classement') {
         h = '<h1>Classement</h1>' + rangs(e.classement);
         libelle = 'Question suivante';
+    } else if (vueBilan) {
+        h = '<h1>Bilan des réponses</h1>' + e.bilan.map(b => `<h1>${b.numero + 1}. ${esc(b.texte)}</h1>` + grilleChoix(b, { resultats: true })).join('')
+            + '<button class="discret" data-bilan>← Podium</button>';
     } else {
-        h = `<h1>${esc(e.titre)} — terminé</h1>` + (e.notee ? '<h1>Podium</h1>' + podium(e.classement) + rangs(e.classement.slice(3), 3) : '<p>Merci de votre participation !</p>');
-        h += '<h1>Bilan des réponses</h1>' + e.bilan.map(b => `<h1>${b.numero + 1}. ${esc(b.texte)}</h1>` + grilleChoix(b, { resultats: true })).join('');
+        h = `<h1>${esc(e.titre)} — terminé</h1>`
+            + (e.notee ? '<h1>Podium</h1>' + podium(e.classement) + rangs(e.classement.slice(3), 3) : '<p>Merci de votre participation !</p>')
+            + '<button class="discret" data-bilan>Voir le bilan →</button>';
     }
 
     scene.innerHTML = h;
@@ -178,6 +182,12 @@ btn.onclick = async () => {
     btn.disabled = false;
 };
 scene.onclick = e => {
+    if (e.target.closest('[data-bilan]')) {
+        vueBilan = !vueBilan;
+        afficher(etat);
+        window.scrollTo(0, 0);
+        return;
+    }
     const b = e.target.closest('[data-nom]');
     if (b && confirm('Exclure ' + b.dataset.nom + ' ?')) rafraichir('exclure', { nom: b.dataset.nom });
 };

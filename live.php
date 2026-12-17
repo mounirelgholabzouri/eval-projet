@@ -8,7 +8,7 @@ $pin = preg_match('/^\d{6}$/', (string)($_GET['pin'] ?? '')) ? $_GET['pin'] : ''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quiz en direct</title>
-    <link href="assets/css/live.css?v=6" rel="stylesheet">
+    <link href="assets/css/live.css?v=7" rel="stylesheet">
 </head>
 <body>
 <main>
